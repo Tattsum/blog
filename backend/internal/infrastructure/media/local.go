@@ -17,7 +17,7 @@ type LocalStorage struct {
 
 func NewLocalStorage(dir, baseURL string) (*LocalStorage, error) {
 	dir = strings.TrimSuffix(filepath.Clean(dir), string(os.PathSeparator))
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
 	baseURL = strings.TrimSuffix(baseURL, "/")
@@ -28,14 +28,18 @@ func (s *LocalStorage) Put(ctx context.Context, key, contentType string, body io
 	if strings.ContainsAny(key, "/\\") {
 		key = filepath.Base(key)
 	}
-	fpath := filepath.Join(s.dir, key)
-	f, err := os.Create(fpath)
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Create(key)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := io.Copy(f, body); err != nil {
-		_ = os.Remove(fpath)
+		_ = root.Remove(key)
 		return "", err
 	}
 	if s.baseURL != "" {
