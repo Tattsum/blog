@@ -86,7 +86,8 @@ func getOnePost(ctx context.Context, reader postReader, predicate string, value 
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get post %s: %w", value, err)
+		// value は公開の GetPost から未検証のまま届く id・slug なので、ログに出る文言には入れない。
+		return nil, fmt.Errorf("get post: %w", err)
 	}
 	rows, err := reader.QueryContext(ctx, `SELECT tag_id FROM post_tags WHERE post_id = ? ORDER BY tag_id`, p.ID)
 	if err != nil {
@@ -175,7 +176,7 @@ func (r *PostRepository) Update(ctx context.Context, id string, expectedUpdatedA
 	defer func() { _ = tx.Rollback() }()
 	p, err := getOnePost(ctx, tx, "p.id = ? FOR UPDATE", id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("lock post %s: %w", id, err)
 	}
 	if p == nil {
 		return nil, repository.ErrPostNotFound
