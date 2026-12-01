@@ -24,7 +24,7 @@ variable "db_name" {
 variable "db_root_password" {
   type        = string
   sensitive   = true
-  description = "Cloud SQL root ユーザのパスワード（DATABASE_DSN に使用）。未設定時は random_password を使用"
+  description = "マイグレーション用 migrate ユーザーのパスワード。既存の tfvars と互換の変数名。未設定時はランダム生成"
   default     = null
 }
 
@@ -53,8 +53,12 @@ variable "cors_allowed_origins" {
 
 variable "media_storage" {
   type        = string
-  default     = ""
-  description = "メディアストレージ種別: gcs / r2 / 空（ローカル）。gcs の場合は gcs_media_bucket を、r2 の場合は r2_* 変数を設定する"
+  description = "Cloud Run の永続メディアストレージ。gcs には gcs_media_bucket を、r2 には r2_* 変数を指定する"
+
+  validation {
+    condition     = contains(["gcs", "r2"], var.media_storage)
+    error_message = "Cloud Run の media_storage には gcs または r2 を指定してください。"
+  }
 }
 
 variable "gcs_media_bucket" {
@@ -109,12 +113,24 @@ variable "ai_provider" {
 
 variable "vertex_gemini_model" {
   type        = string
-  default     = "gemini-2.5-flash"
-  description = "Vertex Gemini 用のモデル ID（例: gemini-2.5-flash, gemini-3.1-flash-lite-preview）。Model Garden の一覧（publishers/google/models）にある ID を指定する"
+  default     = ""
+  description = "Vertex Gemini のモデル ID。空ならアプリ側の既定値を使う"
 }
 
 variable "vertex_claude_model" {
   type        = string
   default     = ""
   description = "Vertex Claude 用のモデル ID（例: claude-sonnet-4-6）。Model Garden の一覧（publishers/anthropic/models）にある ID を指定する。空ならアプリ側デフォルト"
+}
+
+variable "vertex_claude_location" {
+  type        = string
+  default     = "us-east5"
+  description = "Claude 用の GOOGLE_CLOUD_LOCATION。利用するモデルの対応リージョンを指定する"
+}
+
+variable "vertex_gemini_location" {
+  type        = string
+  default     = ""
+  description = "Vertex Gemini 専用のロケーション。空ならアプリ側の既定値を使う"
 }

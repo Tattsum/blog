@@ -26,12 +26,12 @@
 - **Cloud Run まわりの修正**:
   - **サービス名**: 本番 API は **`blog-backend`** にデプロイする（`blog-api` 名で 404 になるケースを避けるため手順書・CI・Terraform 既定を揃え済み）。
   - **PORT**: Cloud Run v2 では `PORT` は **env に渡さない**（予約）。コンテナは **8080 で待ち受け**、`gcloud run deploy` には **`--port=8080`** を付ける。`terraform/cloudrun.tf` から `PORT` の env は削除済み。
-  - **起動順序**: `backend/cmd/server/main.go` で DB 接続より先に `ListenAndServe` を開始するよう変更（Cloud Run の起動タイムアウト対策）。
+  - **起動順序**: API は DB 接続、RPC とメディアの初期化を終えてから待ち受けます。Cloud Run の起動プローブは `/ready` を使います。
   - **イメージアーキテクチャ**: Cloud Run は **linux/amd64** のみ。`make docker-api` が `--platform linux/amd64` でビルドするよう記載済み。
 - **マイグレーション・CI**:
-  - Terraform で **migrate** ユーザー（host `%`）を追加。root は Proxy 経由で Access denied になるため、CI では `migrate` を使用。
-  - GitHub Secrets は **`MIGRATION_PASSWORD`**（推奨・tfvars の `db_root_password` をそのまま。ワークフロー側で URL エンコード）または `MIGRATION_DSN`。初回のみ DB に `GRANT ... ON blog.* TO 'migrate'@'%'` を実行する必要あり（[setup-deploy-checklist.md 8.3](docs/setup-deploy-checklist.md#83-デプロイ時のマイグレーションci-で実行)）。
-  - マイグレーション `000001`: `summary` を MySQL 8 対応のため `TEXT` → `VARCHAR(2000)` に変更済み。dirty 状態の解消は `DROP TABLE schema_migrations` 等でリセットしてから再実行。
+  - CI の DB ユーザーは `migrate`、Cloud Run は専用ロールを持つ `blog_api` です。
+  - CI は毎回マイグレーションを実行する。`MIGRATION_PASSWORD` または `MIGRATION_DSN` が必要。API と CI の DB ユーザーの設定、切り替えの順序は [Terraform の導入手順](../terraform/README.md#3-cloud-sql-の準備と既存環境の切り替え) を参照。
+  - マイグレーションが dirty の場合は適用途中の SQL と実スキーマを突合し、バックアップと復旧手順を確認してから担当者が修復します。
 - **Docker ビルド**: `gen/` は .gitignore のため CI に無い。`backend/Dockerfile` で buf + protoc-gen-go/connect-go により **ビルド時に proto から Go コードを生成**。`buf.gen.go.yaml`（Go 専用）をリポジトリに追加済み。
 - **Edge fetch redirect エラー（Cloudflare Workers）**:
   - Workers では `fetch(..., { redirect: "error" })` が使えず Invalid redirect となる。対策として **グローバル fetch のラップ**（`instrumentation-edge.ts`）に加え、**Connect のトランスポートに `edgeSafeFetch` を渡す**（`frontend/src/lib/edge-safe-fetch.ts`）二重対策を入れ済み。詳細は [frontend-design.md](frontend-design.md) 参照。
@@ -53,8 +53,8 @@
 | Cloud SQL (MySQL) | Terraform で作成済み | インスタンス `blog-mysql`、DB `blog`。migrate ユーザー（host %）も Terraform で作成。 |
 | Secret Manager | Terraform で作成済み | `DATABASE_DSN`、`ADMIN_API_KEY` |
 | Cloud Run サービス | **作成済み** | サービス名 **`blog-backend`**（`gcloud run deploy blog-backend ...`）。デプロイ後の **Service URL** は regional 形式（例: `https://blog-backend-1098008862560.asia-northeast1.run.app`）。Terraform では `cloud_run_service_name` 既定を `blog-backend` に合わせ済み。URL は `terraform output cloud_run_url` または `gcloud run services describe blog-backend --format='value(status.url)'` で取得。 |
-| デプロイ用 GitHub Actions | 設定済み | `deploy-api.yml`（MIGRATION_PASSWORD → migrate → ビルド・push → **`gcloud run deploy`** でイメージのみ更新）。Cloud Run の Secret・Cloud SQL・env は Terraform（`cloudrun.tf`）が管理するため CI では指定しない。サービス名は Secret **`CLOUD_RUN_SERVICE_NAME`**（未設定時 **`blog-backend`**）。`terraform.tfvars` の `cloud_run_service_name` と一致させる。 |
-| Cloudflare Pages / Workers | **設定・動作確認済み** | ルート `frontend`。Deploy command は `npm run deploy`。**`NEXT_PUBLIC_API_URL`** はリポジトリの **`frontend/.env.production`** と **`frontend/wrangler.jsonc` の `env.production.vars`** で管理（本番は regional URL）。Cloudflare ダッシュボードの「変数とシークレット」には **設定しない**（リポジトリを正とする）。生存確認は **`/health`**（Cloud Run では `/healthz` は予約のため使用不可）。 |
+| デプロイ用 GitHub Actions | 設定済み | `deploy-api.yml` は毎回マイグレーションを適用してからビルド・push し、Cloud Run のイメージを更新する。接続には `MIGRATION_PASSWORD` または `MIGRATION_DSN` を使う。サービス名は `CLOUD_RUN_SERVICE_NAME`（既定 `blog-backend`）と Terraform の `cloud_run_service_name` を揃える。 |
+| Cloudflare Pages / Workers | **設定・動作確認済み** | ルート `frontend`。Deploy command は `npm run deploy`。**`NEXT_PUBLIC_API_URL`** はリポジトリの **`frontend/.env.production`** と **`frontend/wrangler.jsonc` の `env.production.vars`** で管理（本番は同一オリジンの `/api`）。Cloudflare ダッシュボードの「変数とシークレット」には **設定しない**（リポジトリを正とする）。生存確認は **`/health`**（Cloud Run では `/healthz` は予約のため使用不可）。 |
 
 ---
 
@@ -71,7 +71,7 @@
 
 ## 5. 次にやること（続きの作業チェックリスト）
 
-**次のエージェント向け**: Cloudflare 本番まわり（デプロイ・環境変数・動作確認）は対応済み。残りは任意項目と実装プラン上のコードタスクが中心です。
+上記の本番確認は 2026 年 3 月の記録です。共有セッション、新しい記事編集 API、Cloud Run の起動プローブと保管先の設定を導入する際は、Cloudflare の自動公開を一時停止し、[DB → API → フロントの順で切り替えます](../terraform/README.md#3-cloud-sql-の準備と既存環境の切り替え)。
 
 ### 済（手動対応完了）
 
@@ -112,7 +112,7 @@
 - **Cloud Run のイメージ**: 必ず **linux/amd64** でビルドする。ローカルが arm64 の場合は `make docker-api`（内部で `--platform linux/amd64` を付与）を使う。
 - **Cloud Run の PORT**: Terraform で `PORT` を env に指定してはいけない。Cloud Run が自動設定する。
 - **Terraform apply の順序**: イメージを先に push してから `terraform apply` する。未 push や arm64 イメージのまま apply するとエラーになる。
-- **GitHub Secrets**: マイグレーション用は **`MIGRATION_PASSWORD`**（推奨・`db_root_password` をそのまま、URL エンコード不要）または **`MIGRATION_DSN`** を Secrets に登録。初回のみ [setup-deploy-checklist.md 8.3](docs/setup-deploy-checklist.md#83-デプロイ時のマイグレーションci-で実行) の「migrate に権限付与」を実行すること。
+- マイグレーション用の `MIGRATION_PASSWORD` または `MIGRATION_DSN` とデプロイ用 IAM を [setup-deploy-checklist.md 8.3](setup-deploy-checklist.md#83-デプロイ時のマイグレーションci-で実行) にまとめた。
 - **Cloudflare Pages / OpenNext**: `frontend/package.json` の **`name` は `blog` にすること**。`frontend` のままだと wrangler が生成する `WORKER_SELF_REFERENCE` が存在しない Worker 名を参照し、デプロイが失敗する。
 - **Cloudflare の `NEXT_PUBLIC_API_URL`**: **ダッシュボードの「変数とシークレット」には設定しない**。リポジトリの `frontend/.env.production` と `frontend/wrangler.jsonc` の `env.production.vars` を正とし、URL 変更時はここだけ更新して push すればよい。
 - **記事の公開範囲**: 記事はログイン不要で URL を知っていれば閲覧可能（公開記事のみ）。投稿・編集・削除は管理者のみ（計画書に Google ログインの拡張を追記済み）。

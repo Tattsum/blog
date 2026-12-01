@@ -13,9 +13,19 @@ resource "random_password" "db_root" {
   special = true
 }
 
+resource "random_password" "blog_api" {
+  length  = 32
+  special = false
+}
+
 locals {
   db_root_password = var.db_root_password != null ? var.db_root_password : random_password.db_root[0].result
-  connection_name  = "${var.project_id}:${var.region}:${google_sql_database_instance.main.name}"
-  database_dsn = "root:${local.db_root_password}@unix(/cloudsql/${local.connection_name})/${var.db_name}?parseTime=true"
-  use_r2 = var.media_storage == "r2" && var.r2_account_id != null && var.r2_access_key_id != null && var.r2_secret_access_key != null && var.r2_bucket != null && var.r2_public_base_url != null
+  connection_name  = google_sql_database_instance.main.connection_name
+  database_dsn     = "${google_sql_user.blog_api.name}:${random_password.blog_api.result}@unix(/cloudsql/${local.connection_name})/${google_sql_database.blog.name}?parseTime=true"
+  use_r2           = var.media_storage == "r2"
+  r2_credentials = {
+    R2_ACCESS_KEY_ID     = var.r2_access_key_id
+    R2_SECRET_ACCESS_KEY = var.r2_secret_access_key
+  }
+  r2_secret_names = local.use_r2 ? toset(["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"]) : toset([])
 }
