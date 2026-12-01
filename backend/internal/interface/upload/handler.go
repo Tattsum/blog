@@ -2,6 +2,7 @@ package upload
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -36,8 +37,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const maxMultipartMem = 110 << 20
-	if err := r.ParseMultipartForm(maxMultipartMem); err != nil {
+	const maxMultipartOverhead = 1 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, uploadapp.MaxVideoSize+maxMultipartOverhead)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload too large")
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, "invalid multipart form")
 		return
 	}

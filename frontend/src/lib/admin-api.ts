@@ -100,7 +100,8 @@ export async function uploadMedia(
   }
   const form = new FormData();
   form.append("file", file);
-  const res = await edgeSafeFetch(`${baseUrl}/upload`, {
+  const uploadUrl = process.env.NEXT_PUBLIC_UPLOAD_URL?.trim();
+  const res = await edgeSafeFetch(uploadUrl ? new URL(uploadUrl).href : `${baseUrl}/upload`, {
     method: "POST",
     headers,
     body: form,

@@ -28,6 +28,14 @@ func main() {
 	addr := ":" + envOrDefault("PORT", "8080")
 
 	mux := http.NewServeMux()
+	ready := false
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) {
+		if !ready {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok"))
@@ -36,33 +44,6 @@ func main() {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok"))
 	})
-
-	allowedOrigins := strings.Split(envOrDefault("CORS_ALLOWED_ORIGINS", "https://tattsum.com,http://localhost:3000"), ",")
-	for i := range allowedOrigins {
-		allowedOrigins[i] = strings.TrimSpace(allowedOrigins[i])
-	}
-	corsHandler := cors.New(cors.Options{
-		AllowedOrigins:   allowedOrigins,
-		AllowedMethods:   connectcors.AllowedMethods(),
-		AllowedHeaders:   append(connectcors.AllowedHeaders(), "Authorization", "X-Admin-Key"),
-		ExposedHeaders:   connectcors.ExposedHeaders(),
-		MaxAge:           7200,
-		AllowCredentials: true,
-	}).Handler(securityHeaders(mux))
-
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           requestLog(corsHandler),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	go func() {
-		slog.Info("listening", "addr", addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("server error", "err", err)
-			os.Exit(1)
-		}
-	}()
 
 	dsn := os.Getenv("DATABASE_DSN")
 	if dsn != "" {
@@ -155,7 +136,11 @@ func main() {
 					slog.Info("media storage", "provider", "r2", "bucket", bucket)
 				}
 			}
-		default:
+		case "", "local":
+			if os.Getenv("K_SERVICE") != "" {
+				slog.Error("Cloud Run requires MEDIA_STORAGE=gcs or r2")
+				os.Exit(1)
+			}
 			uploadDir := envOrDefault("UPLOAD_DIR", "uploads")
 			baseURL := os.Getenv("BASE_URL")
 			local, err := media.NewLocalStorage(uploadDir, baseURL)
@@ -166,17 +151,30 @@ func main() {
 				mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(local.Dir()))))
 				slog.Info("media storage", "provider", "local", "dir", uploadDir)
 			}
+		default:
+			slog.Error("unknown MEDIA_STORAGE")
+			os.Exit(1)
 		}
-		if mediaStorage != nil {
-			mux.Handle("/upload", uploadhandler.NewHandler(mediaStorage, adminKey, sessionStore))
-			slog.Info("upload handler registered at /upload")
+		if mediaStorage == nil {
+			slog.Error("media storage initialization failed")
+			os.Exit(1)
 		}
+		mux.Handle("/upload", uploadhandler.NewHandler(mediaStorage, adminKey, sessionStore))
+		ready = true
 	} else {
 		slog.Warn("DATABASE_DSN not set; RPC handlers not registered")
 	}
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	server := newHTTPServer(addr, mux)
+	go func() {
+		slog.Info("listening", "addr", addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("server error", "err", err)
+			os.Exit(1)
+		}
+	}()
 	<-quit
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -184,6 +182,30 @@ func main() {
 
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("graceful shutdown failed", "err", err)
+	}
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	allowedOrigins := strings.Split(envOrDefault("CORS_ALLOWED_ORIGINS", "https://tattsum.com,http://localhost:3000"), ",")
+	for i := range allowedOrigins {
+		allowedOrigins[i] = strings.TrimSpace(allowedOrigins[i])
+	}
+	corsHandler := cors.New(cors.Options{
+		AllowedOrigins:   allowedOrigins,
+		AllowedMethods:   connectcors.AllowedMethods(),
+		AllowedHeaders:   append(connectcors.AllowedHeaders(), "Authorization", "X-Admin-Key", "X-AI-Provider"),
+		ExposedHeaders:   connectcors.ExposedHeaders(),
+		MaxAge:           7200,
+		AllowCredentials: true,
+	}).Handler(securityHeaders(handler))
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	return &http.Server{
+		Protocols:         protocols,
+		Addr:              addr,
+		Handler:           requestLog(corsHandler),
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 }
 
