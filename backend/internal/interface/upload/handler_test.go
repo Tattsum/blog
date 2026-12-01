@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -191,13 +192,11 @@ func TestHandler_RejectsRequestsWithoutStoring(t *testing.T) {
 			case tt.contentType != "":
 				body, formType = multipartBody(t, tt.filename, tt.contentType, pngBytes)
 			}
-			req := httptest.NewRequest(tt.method, "/upload", body)
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, "/upload", body)
 			if formType != "" {
 				req.Header.Set("Content-Type", formType)
 			}
-			for k, v := range tt.header {
-				req.Header[k] = v
-			}
+			maps.Copy(req.Header, tt.header)
 			rec := httptest.NewRecorder()
 
 			handler.ServeHTTP(rec, req)
@@ -224,7 +223,7 @@ func TestHandler_StoresAllowedMediaForAdminKey(t *testing.T) {
 	storage := &fakeStorage{returnedURL: storedURL}
 	handler := upload.NewHandler(storage, adminKey, fakeSessionStore{})
 	body, formType := multipartBody(t, "photo.png", "image/png", pngBytes)
-	req := httptest.NewRequest(http.MethodPost, "/upload", body)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/upload", body)
 	req.Header.Set("Content-Type", formType)
 	req.Header.Set("X-Admin-Key", adminKey)
 	rec := httptest.NewRecorder()

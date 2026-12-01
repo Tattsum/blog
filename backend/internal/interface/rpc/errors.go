@@ -14,8 +14,7 @@ func MapHandlerError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var ce *connect.Error
-	if errors.As(err, &ce) {
+	if _, ok := errors.AsType[*connect.Error](err); ok {
 		return err
 	}
 	slog.Error("rpc handler error", "err", err)

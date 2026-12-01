@@ -31,16 +31,16 @@ func ValidateMedia(contentType string, size int64) error {
 	if i := strings.Index(contentType, ";"); i >= 0 {
 		contentType = strings.TrimSpace(contentType[:i])
 	}
-	max, ok := allowedImageMIMEs[contentType]
+	maxSize, ok := allowedImageMIMEs[contentType]
 	if ok {
-		if size <= 0 || size > max {
+		if size <= 0 || size > maxSize {
 			return errors.New("image size exceeds limit (max 10MB)")
 		}
 		return nil
 	}
-	max, ok = allowedVideoMIMEs[contentType]
+	maxSize, ok = allowedVideoMIMEs[contentType]
 	if ok {
-		if size <= 0 || size > max {
+		if size <= 0 || size > maxSize {
 			return errors.New("video size exceeds limit (max 100MB)")
 		}
 		return nil

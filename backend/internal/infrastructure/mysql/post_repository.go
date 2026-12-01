@@ -137,7 +137,7 @@ func (r *PostRepository) List(ctx context.Context, filter repository.ListPostsFi
 	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*)"+from, args...).Scan(&count); err != nil {
 		return nil, 0, fmt.Errorf("count posts: %w", err)
 	}
-	listQuery := "SELECT " + postColumns(filter.OmitBody) + from + " ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?"
+	listQuery := "SELECT " + postColumns(filter.OmitBody) + from + " ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?" //nolint:gosec // postColumns と from は固定の SQL 断片と ? だけで、値は args で渡す
 	rows, err := r.db.QueryContext(ctx, listQuery, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list posts: %w", err)
@@ -230,7 +230,7 @@ func (r *PostRepository) getTagIDsByPostIDs(ctx context.Context, postIDs []strin
 	for _, id := range postIDs {
 		args = append(args, id)
 	}
-	q := fmt.Sprintf(
+	q := fmt.Sprintf( //nolint:gosec // placeholders は ? とカンマだけで、値は args で渡す
 		`SELECT post_id, tag_id FROM post_tags WHERE post_id IN (%s) ORDER BY post_id, tag_id`,
 		placeholders,
 	)

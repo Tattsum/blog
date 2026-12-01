@@ -40,9 +40,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	const maxMultipartOverhead = 1 << 20
 	r.Body = http.MaxBytesReader(w, r.Body, uploadapp.MaxVideoSize+maxMultipartOverhead)
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+	if err := r.ParseMultipartForm(8 << 20); err != nil { //nolint:gosec // 直前の MaxBytesReader で本文を制限済みだが、G120 は r.Body への制限を認識しない（gosec 自身のテストサンプルに同ケースあり）
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload too large")
 			return
 		}

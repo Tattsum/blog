@@ -5,19 +5,74 @@ run:
   modules-download-mode: readonly
 
 linters:
+  default: standard
   enable:
-    - errcheck
-    - govet
-    - ineffassign
-    - staticcheck
-    - unused
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - canonicalheader
+    - contextcheck
+    - copyloopvar
+    - durationcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - forcetypeassert
+    - gocheckcompilerdirectives
+    - gocritic
+    - gosec
+    - intrange
+    - makezero
+    - mirror
+    - misspell
+    - modernize
+    - musttag
+    - nilerr
+    - nilnesserr
+    - noctx
+    - nolintlint
+    - nosprintfhostport
+    - predeclared
+    - protogetter
+    - reassign
+    - recvcheck
+    - rowserrcheck
+    - sloglint
+    - sqlclosecheck
+    - testpackage
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    testpackage:
+      allow-packages:
+        - main
+  exclusions:
+    generated: strict
+    warn-unused: true
+    rules:
+      # テストは応答が nil でない前提で読むので、getter への書き換えは本番コードだけに求める。
+      - path: _test\.go
+        linters:
+          - protogetter
+
+formatters:
+  enable:
+    - gofumpt
+  settings:
+    gofumpt:
+      module-path: github.com/Tattsum/blog
+  exclusions:
+    generated: strict
 
 issues:
-  exclude-dirs:
-    - vendor
-  max-issues-per-linter: 50
-  max-same-issues: 3
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - errcheck  # テストでは意図的に無視する場合あり
+  max-issues-per-linter: 0
+  max-same-issues: 0

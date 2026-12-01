@@ -29,6 +29,8 @@ func postStatusToProto(s post.Status) blogv1.Post_Status {
 		return blogv1.Post_DRAFT
 	case post.StatusPublished:
 		return blogv1.Post_PUBLISHED
+	case post.StatusUnspecified:
+		return blogv1.Post_STATUS_UNSPECIFIED
 	default:
 		return blogv1.Post_STATUS_UNSPECIFIED
 	}

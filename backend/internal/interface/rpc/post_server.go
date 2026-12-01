@@ -228,22 +228,22 @@ func (s *PostServer) UpdatePost(ctx context.Context, req *connect.Request[blogv1
 	}
 	p, err := s.posts.Update(ctx, id, expected, func(p *post.Post, _ time.Time) error {
 		if req.Msg.Title != nil {
-			p.Title = strings.TrimSpace(*req.Msg.Title)
+			p.Title = strings.TrimSpace(req.Msg.GetTitle())
 		}
 		if req.Msg.Slug != nil {
-			p.Slug = post.Slug(strings.TrimSpace(*req.Msg.Slug))
+			p.Slug = post.Slug(strings.TrimSpace(req.Msg.GetSlug()))
 		}
 		if req.Msg.BodyMarkdown != nil {
-			p.BodyMarkdown = *req.Msg.BodyMarkdown
+			p.BodyMarkdown = req.Msg.GetBodyMarkdown()
 		}
 		if req.Msg.Summary != nil {
-			p.Summary = *req.Msg.Summary
+			p.Summary = req.Msg.GetSummary()
 		}
 		if req.Msg.ThumbnailUrl != nil {
-			p.ThumbnailURL = strings.TrimSpace(*req.Msg.ThumbnailUrl)
+			p.ThumbnailURL = strings.TrimSpace(req.Msg.GetThumbnailUrl())
 		}
 		if req.Msg.GetReplaceTagIds() || req.Msg.TagIds != nil {
-			p.TagIDs = req.Msg.TagIds
+			p.TagIDs = req.Msg.GetTagIds()
 		}
 		if err := validatePostSlug(p.Slug.String()); err != nil {
 			return connect.NewError(connect.CodeInvalidArgument, err)

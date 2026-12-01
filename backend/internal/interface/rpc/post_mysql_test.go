@@ -85,7 +85,7 @@ func TestPostEditsWithMySQL(t *testing.T) {
 		p := create(t)
 		revision := p.UpdatedAt
 		if _, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{
-			Id: p.Id, ExpectedUpdatedAt: &revision, Title: proto.String("new title"), TagIds: []string{uuid.NewString()},
+			Id: p.Id, ExpectedUpdatedAt: &revision, Title: new("new title"), TagIds: []string{uuid.NewString()},
 		})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Fatalf("update error = %v", err)
 		}
@@ -95,14 +95,14 @@ func TestPostEditsWithMySQL(t *testing.T) {
 	})
 	t.Run("omitted tags are retained and an explicit empty replacement clears all tags", func(t *testing.T) {
 		p := create(t)
-		if _, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Summary: proto.String("summary")})); err != nil {
+		if _, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Summary: new("summary")})); err != nil {
 			t.Fatal(err)
 		}
 		if got := read(t, p.Id); len(got.TagIds) != 1 || got.TagIds[0] != tagID {
 			t.Fatalf("tags after partial update = %v", got.TagIds)
 		}
 		if _, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{
-			Id: p.Id, ReplaceTagIds: true, ThumbnailUrl: proto.String(""),
+			Id: p.Id, ReplaceTagIds: true, ThumbnailUrl: new(""),
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestPostEditsWithMySQL(t *testing.T) {
 		results := make(chan outcome, 2)
 		go func() {
 			<-start
-			_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, ExpectedUpdatedAt: &p.UpdatedAt, Title: proto.String("edited")}))
+			_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, ExpectedUpdatedAt: &p.UpdatedAt, Title: new("edited")}))
 			results <- outcome{"update", err}
 		}()
 		go func() {
@@ -169,11 +169,11 @@ func TestPostEditsWithMySQL(t *testing.T) {
 			want connect.Code
 		}{
 			{"update to a slug used by another post is AlreadyExists", func() error {
-				_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Slug: proto.String(other.Slug)}))
+				_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Slug: new(other.Slug)}))
 				return err
 			}, connect.CodeAlreadyExists},
 			{"update of a missing post is NotFound", func() error {
-				_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: missingID, Title: proto.String("x")}))
+				_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: missingID, Title: new("x")}))
 				return err
 			}, connect.CodeNotFound},
 			{"publish of a missing post is NotFound", func() error {
@@ -195,7 +195,7 @@ func TestPostEditsWithMySQL(t *testing.T) {
 		results := make(chan error, 2)
 		go func() {
 			<-start
-			_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Title: proto.String("edited")}))
+			_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Title: new("edited")}))
 			results <- err
 		}()
 		go func() {
