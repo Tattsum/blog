@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect"
 	connectcors "connectrpc.com/cors"
 	appai "github.com/Tattsum/blog/backend/internal/application/ai"
 	uploadapp "github.com/Tattsum/blog/backend/internal/application/upload"
@@ -21,6 +22,10 @@ import (
 	blogv1connect "github.com/Tattsum/blog/gen/blog/v1/blogv1connect"
 	"github.com/rs/cors"
 )
+
+const rpcReadMaxBytes = 1 << 20
+
+var rpcReadLimit = connect.WithReadMaxBytes(rpcReadMaxBytes)
 
 func main() {
 	initLogging()
@@ -91,10 +96,10 @@ func main() {
 			slog.Info("ai provider default", "name", "vertex-gemini")
 		}
 
-		postPath, postHandler := blogv1connect.NewPostServiceHandler(rpc.NewPostServer(postRepo, adminKey, sessionStore, provider, geminiGen, claudeGen))
-		tagPath, tagHandler := blogv1connect.NewTagServiceHandler(rpc.NewTagServer(tagRepo, adminKey, sessionStore))
-		aiPath, aiHandler := blogv1connect.NewAIServiceHandler(rpc.NewAIServer(adminKey, sessionStore, provider, geminiGen, claudeGen))
-		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour))
+		postPath, postHandler := blogv1connect.NewPostServiceHandler(rpc.NewPostServer(postRepo, adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
+		tagPath, tagHandler := blogv1connect.NewTagServiceHandler(rpc.NewTagServer(tagRepo, adminKey, sessionStore), rpcReadLimit)
+		aiPath, aiHandler := blogv1connect.NewAIServiceHandler(rpc.NewAIServer(adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
+		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour), rpcReadLimit)
 
 		mux.Handle(postPath, postHandler)
 		mux.Handle(tagPath, tagHandler)
@@ -201,6 +206,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
+	// ReadTimeout は /upload の 100 MiB 動画の受信を途中で切るため設定しない。
 	return &http.Server{
 		Protocols:         protocols,
 		Addr:              addr,
