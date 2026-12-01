@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/mysql"
@@ -111,28 +112,51 @@ func TestPostEditsWithMySQL(t *testing.T) {
 	})
 	t.Run("only one writer can commit with the same editing revision", func(t *testing.T) {
 		p := create(t)
+		type outcome struct {
+			writer string
+			err    error
+		}
 		start := make(chan struct{})
-		results := make(chan error, 2)
+		results := make(chan outcome, 2)
 		go func() {
 			<-start
 			_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, ExpectedUpdatedAt: &p.UpdatedAt, Title: proto.String("edited")}))
-			results <- err
+			results <- outcome{"update", err}
 		}()
 		go func() {
 			<-start
 			_, err := server.PublishPost(ctx, adminRequest(&blogv1.PublishPostRequest{Id: p.Id, ExpectedUpdatedAt: &p.UpdatedAt}))
-			results <- err
+			results <- outcome{"publish", err}
 		}()
 		close(start)
-		first, second := <-results, <-results
-		if first != nil {
-			first, second = second, first
+		winner, loser := <-results, <-results
+		if winner.err != nil {
+			winner, loser = loser, winner
 		}
-		if first != nil || connect.CodeOf(second) != connect.CodeAborted {
-			t.Fatalf("concurrent errors = %v, %v", first, second)
+		if winner.err != nil || connect.CodeOf(loser.err) != connect.CodeAborted {
+			t.Fatalf("concurrent errors = %v (%s), %v (%s)", winner.err, winner.writer, loser.err, loser.writer)
 		}
-		if got := read(t, p.Id); got.UpdatedAt == p.UpdatedAt {
-			t.Fatal("revision was not advanced")
+		got := read(t, p.Id)
+		switch winner.writer {
+		case "update":
+			if got.Title != "edited" || got.Status != blogv1.Post_DRAFT {
+				t.Fatalf("update won but stored title %q status %v", got.Title, got.Status)
+			}
+		case "publish":
+			if got.Title != p.Title || got.Status != blogv1.Post_PUBLISHED {
+				t.Fatalf("publish won but stored title %q status %v", got.Title, got.Status)
+			}
+		}
+		original, err := time.Parse(time.RFC3339Nano, p.UpdatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		advanced, err := time.Parse(time.RFC3339Nano, got.UpdatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !advanced.After(original) {
+			t.Fatalf("revision was not advanced: %s -> %s", p.UpdatedAt, got.UpdatedAt)
 		}
 	})
 	t.Run("repository errors keep their RPC codes", func(t *testing.T) {
