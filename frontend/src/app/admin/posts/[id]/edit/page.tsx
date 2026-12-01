@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -9,12 +9,15 @@ import { AdminGate } from "../../../AdminGate";
 import { getUnpublishFlagForPublishButton } from "./publish-utils";
 import { uploadMedia } from "@/lib/admin-api";
 import { useBodyUpload } from "../../useBodyUpload";
-import { getPostChanges } from "@/lib/post-changes";
+import { getPostChanges, toPostForm } from "@/lib/post-changes";
 import { toAdminErrorMessage } from "@/lib/admin-error";
 import { buildProofreadText } from "@/lib/admin-proofread";
 import { AiThinking } from "../../../AiThinking";
 import type { Post } from "@/gen/blog/v1/post_pb";
 import { Post_Status } from "@/gen/blog/v1/post_pb";
+
+const conflictMessage =
+  "別の画面でこの記事が更新されました。入力中の内容はこの画面に残っています。「最新版を読み込む」で確認し、「最新版で編集し直す」を選ぶと保存できます。";
 
 export default function EditPostPage() {
   const { id } = useParams<{ id: string }>();
@@ -39,6 +42,8 @@ function EditPostForm({ id }: { id: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [latestPost, setLatestPost] = useState<Post | null>(null);
+  const [loadingLatest, setLoadingLatest] = useState(false);
   const [aiKind, setAiKind] = useState<"summarize" | "draft" | "proofread" | null>(null);
   const [proofreadReport, setProofreadReport] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -56,6 +61,17 @@ function EditPostForm({ id }: { id: string }) {
   const changes = post && getPostChanges(post, { title, slug, bodyMarkdown, summary, thumbnailUrl, tagIds });
   const hasUnsavedChanges = changes !== null && Object.keys(changes).length > 0;
 
+  const applyPost = useCallback((p: Post) => {
+    const form = toPostForm(p);
+    setPost(p);
+    setTitle(form.title);
+    setSlug(form.slug);
+    setBodyMarkdown(form.bodyMarkdown);
+    setSummary(form.summary);
+    setThumbnailUrl(form.thumbnailUrl);
+    setTagIds(form.tagIds);
+  }, []);
+
   useEffect(() => {
     if (!client) return;
     const controller = new AbortController();
@@ -65,13 +81,7 @@ function EditPostForm({ id }: { id: string }) {
         if (controller.signal.aborted) return;
         const p = res.post;
         if (p) {
-          setPost(p);
-          setTitle(p.title ?? "");
-          setSlug(p.slug ?? "");
-          setBodyMarkdown(p.bodyMarkdown ?? "");
-          setSummary(p.summary ?? "");
-          setThumbnailUrl(p.thumbnailUrl ?? "");
-          setTagIds((p.tagIds ?? []).join(", "));
+          applyPost(p);
         }
       })
       .catch((e) => {
@@ -81,12 +91,39 @@ function EditPostForm({ id }: { id: string }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [client, id]);
+  }, [client, id, applyPost]);
+
+  async function handleLoadLatest() {
+    if (!client || loadingLatest) return;
+    setError("");
+    setLoadingLatest(true);
+    try {
+      const res = await client.getPost({ id });
+      if (!res.post) throw new Error("最新版を取得できませんでした");
+      setLatestPost(res.post);
+      setError(conflictMessage);
+    } catch (e) {
+      setError(toAdminErrorMessage(e, "最新版の取得に失敗しました"));
+    } finally {
+      setLoadingLatest(false);
+    }
+  }
+
+  function handleReplaceWithLatest() {
+    if (!latestPost) return;
+    if (!confirm("入力中の内容を破棄して、最新版で編集し直しますか？")) return;
+    applyPost(latestPost);
+    setConflict(false);
+    setLatestPost(null);
+    setSuggestedBody("");
+    setProofreadReport("");
+    setError("");
+  }
 
   function handleMutationError(e: unknown, fallback: string) {
     if (e instanceof ConnectError && e.code === Code.Aborted) {
       setConflict(true);
-      setError("別の画面でこの記事が更新されました。最新版を開き、この画面の編集内容と照合してください。");
+      setError(conflictMessage);
       return;
     }
     setError(toAdminErrorMessage(e, fallback));
@@ -429,7 +466,21 @@ function EditPostForm({ id }: { id: string }) {
           )}
         </div>
         {error && <p className="admin-error">{error}</p>}
-        {conflict && <Link href={`/admin/posts/${encodeURIComponent(id)}/edit`} target="_blank" rel="noopener noreferrer">最新版を別のタブで開く</Link>}
+        {conflict && (
+          <div className="admin-form-actions">
+            <button
+              type="button"
+              onClick={handleLoadLatest}
+              disabled={loadingLatest || submitting}
+              className="admin-btn admin-btn-secondary"
+            >
+              {loadingLatest ? "読み込み中…" : "最新版を読み込む"}
+            </button>
+          </div>
+        )}
+        {conflict && latestPost && (
+          <LatestPostPanel post={latestPost} disabled={submitting || aiKind !== null || uploadingBody || uploadingThumb} onReplace={handleReplaceWithLatest} />
+        )}
         {!isPublished && hasUnsavedChanges && <p className="admin-muted">変更を保存すると公開できます。</p>}
         <div className="admin-form-actions">
           <button type="submit" disabled={mutationDisabled || !hasUnsavedChanges} className="admin-btn">
@@ -462,5 +513,54 @@ function EditPostForm({ id }: { id: string }) {
         </div>
       </form>
     </>
+  );
+}
+
+function LatestPostPanel({ post, disabled, onReplace }: { post: Post; disabled: boolean; onReplace: () => void }) {
+  const form = toPostForm(post);
+  return (
+    <div className="admin-panel">
+      <h3 className="admin-page-title">最新版（読み取り専用）</h3>
+      <div className="admin-form-group">
+        <label>タイトル</label>
+        <input type="text" value={form.title} readOnly className="admin-input" />
+      </div>
+      <div className="admin-form-group">
+        <label>スラグ</label>
+        <input type="text" value={form.slug} readOnly className="admin-input" />
+      </div>
+      <div className="admin-form-group">
+        <label>公開状態</label>
+        <input
+          type="text"
+          value={post.status === Post_Status.PUBLISHED ? "公開" : "下書き"}
+          readOnly
+          className="admin-input"
+        />
+      </div>
+      <div className="admin-form-group">
+        <label>更新日時</label>
+        <input type="text" value={post.updatedAt} readOnly className="admin-input" />
+      </div>
+      <div className="admin-form-group">
+        <label>要約</label>
+        <textarea value={form.summary} readOnly rows={3} className="admin-textarea" />
+      </div>
+      <div className="admin-form-group">
+        <label>サムネイル URL</label>
+        <input type="text" value={form.thumbnailUrl} readOnly className="admin-input" />
+      </div>
+      <div className="admin-form-group">
+        <label>タグ ID</label>
+        <input type="text" value={form.tagIds} readOnly className="admin-input" />
+      </div>
+      <div className="admin-form-group">
+        <label>本文（Markdown）</label>
+        <textarea value={form.bodyMarkdown} readOnly rows={12} className="admin-textarea mono" />
+      </div>
+      <button type="button" onClick={onReplace} disabled={disabled} className="admin-btn admin-btn-danger">
+        最新版で編集し直す（入力中の内容は破棄）
+      </button>
+    </div>
   );
 }

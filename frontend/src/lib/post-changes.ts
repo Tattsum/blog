@@ -3,6 +3,17 @@ import type { Post } from "@/gen/blog/v1/post_pb";
 type PostFields = Pick<Post, "title" | "slug" | "bodyMarkdown" | "summary" | "thumbnailUrl" | "tagIds">;
 type Form = Omit<PostFields, "tagIds"> & { tagIds: string };
 
+export function toPostForm(post: PostFields): Form {
+  return {
+    title: post.title ?? "",
+    slug: post.slug ?? "",
+    bodyMarkdown: post.bodyMarkdown ?? "",
+    summary: post.summary ?? "",
+    thumbnailUrl: post.thumbnailUrl ?? "",
+    tagIds: (post.tagIds ?? []).join(", "),
+  };
+}
+
 export function getPostChanges(post: PostFields, form: Form) {
   const changes: Partial<PostFields> & { replaceTagIds?: boolean } = {};
   const title = form.title.trim();

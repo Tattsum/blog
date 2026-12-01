@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { getPostChanges } from "./post-changes";
+import { getPostChanges, toPostForm } from "./post-changes";
 
 const saved = {
   title: "タイトル", slug: "post", bodyMarkdown: "本文", summary: "概要",
@@ -49,4 +49,19 @@ it("サムネイルと最後のタグを全削除する意思を送る", () => {
 it("本文の編集では他の項目と並べ替えただけのタグを送らない", () => {
   expect(getPostChanges(saved, { ...form, bodyMarkdown: "新しい本文" }))
     .toEqual({ bodyMarkdown: "新しい本文" });
+});
+
+it("記事からフォームの値を作るとき tagIds を ', ' で結合する", () => {
+  expect(toPostForm(saved)).toEqual({ ...saved, tagIds: "tag-a, tag-b" });
+});
+
+it("記事の未設定の項目はフォームの値で空文字になる", () => {
+  const unset = {} as Parameters<typeof toPostForm>[0];
+  expect(toPostForm(unset)).toEqual({
+    title: "", slug: "", bodyMarkdown: "", summary: "", thumbnailUrl: "", tagIds: "",
+  });
+});
+
+it("記事から作ったフォームの値は変更なしとみなす", () => {
+  expect(getPostChanges(saved, toPostForm(saved))).toEqual({});
 });
