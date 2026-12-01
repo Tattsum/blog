@@ -28,7 +28,7 @@ jobs:
       IMAGE_NAME: ${{ secrets.IMAGE_NAME || 'blog-api' }}
       SERVICE_NAME: ${{ secrets.CLOUD_RUN_SERVICE_NAME || 'blog-backend' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
