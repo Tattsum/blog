@@ -16,10 +16,24 @@ function looksSensitive(msg: string): boolean {
   );
 }
 
+export const adminReloginMessage = "認証エラーです。一度ログアウトして、もう一度ログインしてください。";
+
+export function toLoginErrorMessage(err: unknown): string {
+  if (err instanceof ConnectError) {
+    if (err.code === Code.PermissionDenied) {
+      return "Cloudflare Access の認証を確認できませんでした。ページを再読み込みしてから、もう一度ログインしてください。";
+    }
+    if (err.code === Code.Unavailable) {
+      return "Cloudflare Access の認証を確認できませんでした。しばらくしてから、もう一度ログインしてください。";
+    }
+  }
+  return err instanceof Error ? err.message : "ログインに失敗しました。";
+}
+
 export function toAdminErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ConnectError) {
     if (err.code === Code.Unauthenticated || err.code === Code.PermissionDenied) {
-      return "認証エラーです。一度ログアウトして再ログインするか、管理者キーで入り直してください。";
+      return adminReloginMessage;
     }
 
     if (err.code === Code.InvalidArgument) {

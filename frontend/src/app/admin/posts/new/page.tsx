@@ -7,7 +7,7 @@ import { useAdmin } from "../../AdminProvider";
 import { AdminGate } from "../../AdminGate";
 import { uploadMedia } from "@/lib/admin-api";
 import { useBodyUpload } from "../useBodyUpload";
-import { toAdminErrorMessage } from "@/lib/admin-error";
+import { adminReloginMessage, toAdminErrorMessage } from "@/lib/admin-error";
 import { buildProofreadText } from "@/lib/admin-proofread";
 import { AiThinking } from "../../AiThinking";
 
@@ -81,9 +81,7 @@ function NewPostForm() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "アップロードに失敗しました";
       setUploadThumbError(
-        msg === "unauthorized"
-          ? "認証エラーです。一度ログアウトして再ログインするか、管理者キーで入れ直してください。"
-          : msg
+        msg === "unauthorized" ? adminReloginMessage : msg
       );
     } finally {
       setUploadingThumb(false);

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getLoginClient } from "@/lib/admin-api";
+import { toLoginErrorMessage } from "@/lib/admin-error";
 import { useAdmin } from "./AdminProvider";
 
 type Props = {
@@ -53,7 +54,7 @@ function AdminLoginForm({
           管理者キーを入力
         </h2>
         <p style={{ fontSize: "0.9375rem", color: "#666", marginBottom: 16 }}>
-          記事の作成・編集・削除には管理者 API キー（X-Admin-Key）が必要です。
+          記事の作成・編集・削除には管理者 API キー（X-Admin-Key）が必要です。Cloudflare Access の検証を有効にした本番ではキーは使えないため、メールでログインしてください。
         </p>
         <form
           onSubmit={(e) => {
@@ -150,9 +151,7 @@ function AdminLoginForm({
               setError("ログインに失敗しました。");
             }
           } catch (err) {
-            const msg =
-              err instanceof Error ? err.message : "ログインに失敗しました。";
-            setError(msg);
+            setError(toLoginErrorMessage(err));
           } finally {
             setLoading(false);
           }

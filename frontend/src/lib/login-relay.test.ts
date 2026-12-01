@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { relayLogin } from "./login-relay";
+
+const apiOrigin = "https://blog-backend.example.run.app";
+
+function browserLoginRequest(headers: Record<string, string>): Request {
+  return new Request("https://tattsum.com/admin/api/blog.v1.AuthService/Login", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ email: "admin@example.com", password: "pw" }),
+  });
+}
+
+function capturingFetch(response: Response) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchUpstream = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init: init ?? {} });
+    return response;
+  }) as typeof fetch;
+  return { calls, fetchUpstream };
+}
+
+describe("relayLogin", () => {
+  it("Login だけを API_ORIGIN に中継し、Access の JWT と Connect のヘッダだけを渡す", async () => {
+    const { calls, fetchUpstream } = capturingFetch(new Response("{}", { status: 200 }));
+    await relayLogin(
+      browserLoginRequest({
+        "content-type": "application/json",
+        "connect-protocol-version": "1",
+        "cf-access-jwt-assertion": "access-jwt",
+        cookie: "CF_Authorization=browser-cookie",
+        authorization: "Bearer session",
+        "x-admin-key": "secret",
+        "x-forwarded-for": "203.0.113.1",
+        origin: "https://tattsum.com",
+      }),
+      apiOrigin,
+      fetchUpstream
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${apiOrigin}/blog.v1.AuthService/Login`);
+    expect(calls[0].init.method).toBe("POST");
+    expect(calls[0].init.redirect).toBe("manual");
+    expect(Object.fromEntries(new Headers(calls[0].init.headers).entries())).toEqual({
+      "cf-access-jwt-assertion": "access-jwt",
+      "connect-protocol-version": "1",
+      "content-type": "application/json",
+    });
+    expect(new TextDecoder().decode(calls[0].init.body as ArrayBuffer)).toBe(
+      JSON.stringify({ email: "admin@example.com", password: "pw" })
+    );
+  });
+
+  it("上流の状態コードと本文を返し、content-type 以外のヘッダは返さない", async () => {
+    const { fetchUpstream } = capturingFetch(
+      new Response('{"code":"permission_denied"}', {
+        status: 403,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "upstream=1",
+          "content-encoding": "gzip",
+        },
+      })
+    );
+
+    const res = await relayLogin(browserLoginRequest({}), apiOrigin, fetchUpstream);
+
+    expect(res.status).toBe(403);
+    expect(Object.fromEntries(res.headers.entries())).toEqual({ "content-type": "application/json" });
+    expect(await res.text()).toBe('{"code":"permission_denied"}');
+  });
+
+  it("上流に届かないときは Connect 形式の unavailable を 502 で返す", async () => {
+    const unreachable = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+
+    const res = await relayLogin(browserLoginRequest({}), apiOrigin, unreachable);
+
+    expect(res.status).toBe(502);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({ code: "unavailable", message: "login API is unreachable" });
+  });
+
+  it("API_ORIGIN が無いときは上流を呼ばずに 500 を返す", async () => {
+    const { calls, fetchUpstream } = capturingFetch(new Response(null));
+
+    const res = await relayLogin(browserLoginRequest({}), undefined, fetchUpstream);
+
+    expect(res.status).toBe(500);
+    expect(calls).toHaveLength(0);
+  });
+});
