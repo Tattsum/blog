@@ -52,7 +52,7 @@ Access を確かめるのは Login のときだけです。ログイン後のセ
 | --- | --- | --- |
 | `ACCESS_TEAM_DOMAIN` | Terraform 変数 `access_team_domain` | `https://<チーム名>.cloudflareaccess.com` の形。未認証で `/admin` を開いたときのリダイレクト先のホストと同じ |
 | `ACCESS_AUD` | Terraform 変数 `access_aud` | 管理画面用 Access アプリの「Application Audience (AUD) Tag」 |
-| `API_ORIGIN` | `frontend/.env.production` | Login の中継先（Cloud Run の URL）。OpenNext がビルド時に取り込み、実行時の `process.env` から読む。`next dev` では未設定なら `http://localhost:8080` を使う。`wrangler.jsonc` の `vars` には置かない（本番の Worker にトップレベルの値が入る） |
+| `API_ORIGIN` | `frontend/.env.production` | Login の中継先（Cloud Run の URL）。OpenNext がビルド時に取り込み、Worker は実行時に `process.env` から読む。`next dev` で未設定なら `http://localhost:8080` を使う |
 
 `access_team_domain` と `access_aud` は、両方指定するか両方空にします。片方だけだと `terraform plan` が失敗し、API も起動しません。両方空のときは検証が無効で、ローカル開発と同じく Access なしでログインでき、`X-Admin-Key` も使えます。Cloud Run で無効のまま動いていると、API は起動時に警告ログを出します。
 
@@ -67,6 +67,7 @@ Access を確かめるのは Login のときだけです。ログイン後のセ
 API は main への push で CI がデプロイし、フロントは Cloudflare の Git 連携でデプロイされます。Terraform の Access の値はまだ入れません。
 
 - `https://blog.<アカウント>.workers.dev/` が 200 を返さなくなったことを確かめます。
+- Access アプリの作成前で、API の JWT 検証も無効な間は、`/admin/api/blog.v1.AuthService/Login` に空の JSON（`{}`）を `Content-Type: application/json` で POST すると、API が 400（`invalid_argument`）を返します。
 - 管理画面に今までどおりメールとパスワードでログインできることを確かめます。
 
 ### 手順 2: Access アプリを作る
@@ -117,7 +118,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/j
 
 ### ログインできないとき
 
-管理画面のログインで「Cloudflare Access の認証を確認できませんでした。ページを再読み込みしてから…」と出るときは、Access のセッションが切れているか、Login に JWT が届いていません。`/admin` を再読み込みして Access に入り直してから、もう一度ログインします。それでも続くときは、Cloud Run のログで `login rejected without Cloudflare Access` を探し、手順 2 の 2 つ目の確認をやり直します。
+管理画面のログインで「Cloudflare Access の認証を確認できませんでした。ページを再読み込みしてから…」と出たら、`/admin` を再読み込みして Access に入り直します。再度ログインしても失敗し、Cloud Run のログに `login rejected without Cloudflare Access` があれば、手順 2 で Login の中継パスを確認します。
+
+2026年12月1日には、本番のログイン中継が HTTP 403 と Cloudflare の `error code: 1003` を返しました。当時の `wrangler.jsonc` では、トップレベルの `API_ORIGIN` が `http://localhost:8080` でした。本番でこの値を使った可能性がありますが、当時のデプロイコマンドと中継先の実際の値は未確認です。
 
 「しばらくしてから…」と出るときは、API が Access の公開鍵を取得できていません。Cloud Run のログに `cloudflare access keys unavailable` が Error で出ます。`access_team_domain` の値と、Cloud Run からチームドメインへの外向きの通信を確かめます。
 

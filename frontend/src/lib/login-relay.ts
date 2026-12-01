@@ -20,7 +20,6 @@ function pickHeaders(source: Headers, names: readonly string[]): Headers {
 
 const localApiOrigin = "http://localhost:8080";
 
-// wrangler の vars に置くと、本番の Worker にはトップレベルの localhost が入り、中継が Cloudflare の error 1003 で失敗した。
 export function loginApiOrigin(env: { API_ORIGIN?: string; NODE_ENV?: string }): string | undefined {
   if (env.API_ORIGIN) return env.API_ORIGIN;
   return env.NODE_ENV === "development" ? localApiOrigin : undefined;
