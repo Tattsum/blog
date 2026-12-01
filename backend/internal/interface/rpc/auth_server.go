@@ -54,7 +54,10 @@ func (s *AuthServer) Login(ctx context.Context, req *connect.Request[blogv1.Logi
 		return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidCredentials)
 	}
 	expiresAt := time.Now().Add(s.sessionDuration)
-	token := s.sessionStore.Create(u.ID, expiresAt)
+	token, err := s.sessionStore.Create(ctx, u.ID, expiresAt)
+	if err != nil {
+		return nil, MapHandlerError(err)
+	}
 	return connect.NewResponse(&blogv1.LoginResponse{
 		SessionToken: token,
 		ExpiresAt:    expiresAt.Format(time.RFC3339),
@@ -64,7 +67,9 @@ func (s *AuthServer) Login(ctx context.Context, req *connect.Request[blogv1.Logi
 func (s *AuthServer) Logout(ctx context.Context, req *connect.Request[blogv1.LogoutRequest]) (*connect.Response[blogv1.LogoutResponse], error) {
 	token := bearerToken(req.Header())
 	if token != "" {
-		s.sessionStore.Delete(token)
+		if err := s.sessionStore.Delete(ctx, token); err != nil {
+			return nil, MapHandlerError(err)
+		}
 	}
 	return connect.NewResponse(&blogv1.LogoutResponse{}), nil
 }
@@ -74,8 +79,11 @@ func (s *AuthServer) GetMe(ctx context.Context, req *connect.Request[blogv1.GetM
 	if token == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errMissingSession)
 	}
-	userID, ok := s.sessionStore.Get(token)
-	if !ok {
+	userID, err := s.sessionStore.Get(ctx, token)
+	if err != nil {
+		return nil, MapHandlerError(err)
+	}
+	if userID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidOrExpiredSession)
 	}
 	u, err := s.userRepo.GetByID(ctx, userID)

@@ -60,7 +60,7 @@ func (s *AIServer) pickGenerator(h map[string][]string) (provider string, gen ai
 }
 
 func (s *AIServer) Summarize(ctx context.Context, req *connect.Request[blogv1.SummarizeRequest]) (*connect.Response[blogv1.SummarizeResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	text := strings.TrimSpace(req.Msg.GetText())
@@ -91,7 +91,7 @@ func (s *AIServer) Summarize(ctx context.Context, req *connect.Request[blogv1.Su
 }
 
 func (s *AIServer) DraftSupport(ctx context.Context, req *connect.Request[blogv1.DraftSupportRequest]) (*connect.Response[blogv1.DraftSupportResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	prompt := strings.TrimSpace(req.Msg.GetPrompt())
@@ -137,7 +137,7 @@ func (s *AIServer) DraftSupport(ctx context.Context, req *connect.Request[blogv1
 const maxProofreadRunes = 100_000
 
 func (s *AIServer) Proofread(ctx context.Context, req *connect.Request[blogv1.ProofreadRequest]) (*connect.Response[blogv1.ProofreadResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	text := strings.TrimSpace(req.Msg.GetText())

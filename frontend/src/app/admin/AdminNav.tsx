@@ -2,38 +2,35 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { useAdmin } from "./AdminProvider";
-
-const AI_PROVIDER_STORAGE_KEY = "blog-ai-provider";
+import { AI_PROVIDER_STORAGE_KEY } from "@/lib/admin-api";
+import { useSessionStorage } from "@/lib/session-storage";
 
 export function AdminNav() {
   const admin = useAdmin();
   const router = useRouter();
+  const [currentProvider, setProvider] = useSessionStorage(AI_PROVIDER_STORAGE_KEY);
+  const [logoutError, setLogoutError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
 
   if (!admin?.isReady) return null;
 
-  const currentProvider =
-    typeof window !== "undefined"
-      ? window.sessionStorage.getItem(AI_PROVIDER_STORAGE_KEY) ?? ""
-      : "";
-
   const handleLogout = async () => {
-    if (admin.authClient) {
-      try {
-        await admin.authClient.logout({});
-      } catch {
-      }
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setLogoutError("");
+    try {
+      if (admin.authClient) await admin.authClient.logout({});
+      setProvider("");
+      admin.clearSession();
+      admin.clearAdminKey();
+      router.refresh();
+    } catch {
+      setLogoutError("ログアウトに失敗しました。もう一度お試しください。");
+    } finally {
+      setLoggingOut(false);
     }
-    admin.clearSession();
-    admin.clearAdminKey();
-    router.refresh();
-  };
-
-  const handleProviderChange = (v: string) => {
-    if (typeof window === "undefined") return;
-    if (v) window.sessionStorage.setItem(AI_PROVIDER_STORAGE_KEY, v);
-    else window.sessionStorage.removeItem(AI_PROVIDER_STORAGE_KEY);
-    router.refresh();
   };
 
   return (
@@ -46,15 +43,17 @@ export function AdminNav() {
         <select
           className="admin-select"
           value={currentProvider}
-          onChange={(e) => handleProviderChange(e.target.value)}
+          onChange={(e) => setProvider(e.target.value)}
         >
-          <option value="">Gemini（デフォルト）</option>
+          <option value="">サーバーの既定</option>
+          <option value="gemini">Gemini</option>
           <option value="claude">Claude</option>
         </select>
       </label>
-      <button type="button" onClick={handleLogout}>
+      <button type="button" disabled={loggingOut} onClick={handleLogout}>
         ログアウト
       </button>
+      {logoutError && <p role="alert" className="admin-error">{logoutError}</p>}
     </nav>
   );
 }

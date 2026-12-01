@@ -27,12 +27,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if err := rpc.RequireAdminOrSession(h.adminKey, r.Header, h.sessionStore); err != nil {
-		code := http.StatusForbidden
+	if err := rpc.RequireAdminOrSession(r.Context(), h.adminKey, r.Header, h.sessionStore); err != nil {
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
-			code = http.StatusForbidden
+			writeJSONError(w, http.StatusForbidden, "unauthorized")
+		} else {
+			writeJSONError(w, http.StatusInternalServerError, "authorization unavailable")
 		}
-		writeJSONError(w, code, "unauthorized")
 		return
 	}
 

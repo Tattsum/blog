@@ -4,14 +4,13 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useState,
 } from "react";
 import {
   createAdminClients,
   createAdminClientsWithSession,
 } from "@/lib/admin-api";
+import { useSessionStorage } from "@/lib/session-storage";
 
 const SESSION_STORAGE_KEY = "blog-session-token";
 const ADMIN_KEY_STORAGE_KEY = "blog-admin-key";
@@ -35,42 +34,11 @@ type AdminContextValue = {
 
 const AdminContext = createContext<AdminContextValue | null>(null);
 
-function getStoredSessionToken(): string {
-  if (typeof window === "undefined") return "";
-  return window.sessionStorage.getItem(SESSION_STORAGE_KEY) ?? "";
-}
-
-function getStoredAdminKey(): string {
-  if (typeof window === "undefined") return "";
-  return window.sessionStorage.getItem(ADMIN_KEY_STORAGE_KEY) ?? "";
-}
-
 export function AdminProvider({ children }: { children: React.ReactNode }) {
-  const [sessionToken, setSessionTokenState] = useState("");
-  const [adminKey, setAdminKeyState] = useState("");
-
-  useEffect(() => {
-    setSessionTokenState(getStoredSessionToken());
-    setAdminKeyState(getStoredAdminKey());
-  }, []);
-
-  const setSessionToken = useCallback((token: string) => {
-    setSessionTokenState(token);
-    if (typeof window !== "undefined") {
-      if (token) window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
-      else window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-    }
-  }, []);
+  const [sessionToken, setSessionToken] = useSessionStorage(SESSION_STORAGE_KEY);
+  const [adminKey, setAdminKey] = useSessionStorage(ADMIN_KEY_STORAGE_KEY);
 
   const clearSession = useCallback(() => setSessionToken(""), [setSessionToken]);
-
-  const setAdminKey = useCallback((key: string) => {
-    setAdminKeyState(key);
-    if (typeof window !== "undefined") {
-      if (key) window.sessionStorage.setItem(ADMIN_KEY_STORAGE_KEY, key);
-      else window.sessionStorage.removeItem(ADMIN_KEY_STORAGE_KEY);
-    }
-  }, []);
 
   const clearAdminKey = useCallback(() => setAdminKey(""), [setAdminKey]);
 

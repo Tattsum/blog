@@ -46,7 +46,7 @@ func (s *TagServer) ListTags(ctx context.Context, req *connect.Request[blogv1.Li
 }
 
 func (s *TagServer) CreateTag(ctx context.Context, req *connect.Request[blogv1.CreateTagRequest]) (*connect.Response[blogv1.CreateTagResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(req.Msg.GetName())
@@ -74,7 +74,7 @@ func (s *TagServer) CreateTag(ctx context.Context, req *connect.Request[blogv1.C
 }
 
 func (s *TagServer) DeleteTag(ctx context.Context, req *connect.Request[blogv1.DeleteTagRequest]) (*connect.Response[blogv1.DeleteTagResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()

@@ -51,7 +51,7 @@ func (s *PostServer) ListPosts(ctx context.Context, req *connect.Request[blogv1.
 	case "published", "":
 		statusFilter = post.StatusPublished
 	case "draft":
-		if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+		if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 			return nil, err
 		}
 		statusFilter = post.StatusDraft
@@ -97,7 +97,7 @@ func (s *PostServer) GetPost(ctx context.Context, req *connect.Request[blogv1.Ge
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("post not found"))
 	}
 	if !p.IsPublished() {
-		if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+		if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 			return nil, err
 		}
 	}
@@ -105,7 +105,7 @@ func (s *PostServer) GetPost(ctx context.Context, req *connect.Request[blogv1.Ge
 }
 
 func (s *PostServer) CreatePost(ctx context.Context, req *connect.Request[blogv1.CreatePostRequest]) (*connect.Response[blogv1.CreatePostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	title := strings.TrimSpace(req.Msg.GetTitle())
@@ -211,7 +211,7 @@ func containsJapanese(s string) bool {
 }
 
 func (s *PostServer) UpdatePost(ctx context.Context, req *connect.Request[blogv1.UpdatePostRequest]) (*connect.Response[blogv1.UpdatePostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()
@@ -254,7 +254,7 @@ func (s *PostServer) UpdatePost(ctx context.Context, req *connect.Request[blogv1
 }
 
 func (s *PostServer) DeletePost(ctx context.Context, req *connect.Request[blogv1.DeletePostRequest]) (*connect.Response[blogv1.DeletePostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()
@@ -292,7 +292,7 @@ func (s *PostServer) SearchPosts(ctx context.Context, req *connect.Request[blogv
 }
 
 func (s *PostServer) PublishPost(ctx context.Context, req *connect.Request[blogv1.PublishPostRequest]) (*connect.Response[blogv1.PublishPostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()

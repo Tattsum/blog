@@ -9,7 +9,7 @@ import { AIService } from "@/gen/blog/v1/ai_pb";
 import { AuthService } from "@/gen/blog/v1/auth_pb";
 import { edgeSafeFetch } from "@/lib/edge-safe-fetch";
 
-const AI_PROVIDER_STORAGE_KEY = "blog-ai-provider";
+export const AI_PROVIDER_STORAGE_KEY = "blog-ai-provider";
 
 const baseUrl =
   typeof window !== "undefined"

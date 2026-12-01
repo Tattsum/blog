@@ -85,7 +85,7 @@ func main() {
 		postRepo := mysql.NewPostRepository(db)
 		tagRepo := mysql.NewTagRepository(db)
 		userRepo := mysql.NewUserRepository(db)
-		sessionStore := rpc.NewMemSessionStore()
+		sessionStore := mysql.NewSessionStore(db)
 		adminKey := os.Getenv("ADMIN_API_KEY")
 
 		var geminiGen appai.TextGenerator

@@ -9,6 +9,19 @@ on:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: blog_test
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
     steps:
       - uses: actions/checkout@v6
 
@@ -46,7 +59,17 @@ jobs:
       - name: Generate proto (Go + TypeScript)
         run: npm run generate:proto
 
+      - name: Prepare test database
+        env:
+          MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: |
+          for migration in backend/db/migrations/*.up.sql; do
+            mysql --protocol=tcp -h 127.0.0.1 -P "$MYSQL_PORT" -u root blog_test < "$migration"
+          done
+
       - name: Go test
+        env:
+          BLOG_TEST_MYSQL_DSN: root@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/blog_test?parseTime=true
         run: go test ./...
 
       - name: Go lint
