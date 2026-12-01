@@ -37,7 +37,7 @@ func PostToProto(p *post.Post) *blogv1.Post {
 		TagIds:       p.TagIDs,
 		Status:       postStatusToProto(p.Status),
 		CreatedAt:    timeToRFC3339(p.CreatedAt),
-		UpdatedAt:    timeToRFC3339(p.UpdatedAt),
+		UpdatedAt:    p.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
 	if p.PublishedAt != nil {
 		out.PublishedAt = timeToRFC3339(*p.PublishedAt)

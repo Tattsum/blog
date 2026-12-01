@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useAdmin } from "../../AdminProvider";
 import { AdminGate } from "../../AdminGate";
 import { uploadMedia } from "@/lib/admin-api";
+import { useBodyUpload } from "../useBodyUpload";
 import { toAdminErrorMessage } from "@/lib/admin-error";
 import { buildProofreadText } from "@/lib/admin-proofread";
 import { AiThinking } from "../../AiThinking";
@@ -34,7 +35,7 @@ function NewPostForm() {
   const [uploadingThumb, setUploadingThumb] = useState(false);
   const [uploadThumbError, setUploadThumbError] = useState("");
   const thumbInputRef = useRef<HTMLInputElement>(null);
-  const bodyInputRef = useRef<HTMLTextAreaElement>(null);
+  const { bodyInputRef, handleBodyUpload, uploadingBody } = useBodyUpload(admin, setBodyMarkdown, setError);
 
   const client = admin?.postClient;
   const aiClient = admin?.aiClient;
@@ -88,35 +89,9 @@ function NewPostForm() {
     }
   }
 
-  async function handleBodyImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !admin) return;
-    e.target.value = "";
-    setError("");
-    try {
-      const { url } = await uploadMedia(file, {
-        adminKey: admin.adminKey || undefined,
-        sessionToken: admin.sessionToken || undefined,
-      });
-      const insert = `![画像](${url})`;
-      const ta = bodyInputRef.current;
-      if (ta) {
-        const start = ta.selectionStart;
-        const end = ta.selectionEnd;
-        const before = bodyMarkdown.slice(0, start);
-        const after = bodyMarkdown.slice(end);
-        setBodyMarkdown(before + insert + after);
-      } else {
-        setBodyMarkdown((prev) => prev + insert);
-      }
-    } catch (err) {
-      setError(toAdminErrorMessage(err, "画像のアップロードに失敗しました"));
-    }
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!client) return;
+    if (!client || uploadingThumb || uploadingBody || submitting) return;
     setError("");
     if (!title.trim()) {
       setError("タイトルを入力してください。");
@@ -183,10 +158,11 @@ function NewPostForm() {
               accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm"
               style={{ display: "none" }}
               id="body-image-upload-new"
-              onChange={handleBodyImageUpload}
+              disabled={uploadingBody || submitting}
+              onChange={handleBodyUpload}
             />
             <label htmlFor="body-image-upload-new" className="admin-label-btn">
-              画像・動画をアップロードして挿入
+              {uploadingBody ? "アップロード中…" : "画像・動画をアップロードして挿入"}
             </label>
           </div>
         </div>
@@ -231,6 +207,7 @@ function NewPostForm() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <input
               type="url"
+              disabled={uploadingThumb}
               value={thumbnailUrl}
               onChange={(e) => setThumbnailUrl(e.target.value)}
               placeholder="https://..."
@@ -246,7 +223,7 @@ function NewPostForm() {
             />
             <button
               type="button"
-              disabled={uploadingThumb}
+              disabled={uploadingThumb || submitting}
               onClick={() => thumbInputRef.current?.click()}
               className="admin-btn-secondary"
             >
@@ -267,7 +244,7 @@ function NewPostForm() {
         </div>
         {error && <p className="admin-error">{error}</p>}
         <div className="admin-form-actions">
-          <button type="submit" disabled={submitting} className="admin-btn">
+          <button type="submit" disabled={submitting || uploadingThumb || uploadingBody} className="admin-btn">
             {submitting ? "作成中…" : "作成"}
           </button>
           <Link href="/admin/posts" className="admin-btn admin-btn-secondary">

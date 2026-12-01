@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Tattsum/blog/backend/internal/domain/post"
@@ -14,16 +15,24 @@ type ListPostsFilter struct {
 	Page     int32
 	PageSize int32
 	TagID    string
+	Query    string
+	OmitBody bool
 }
+
+var (
+	ErrPostNotFound = errors.New("post not found")
+	ErrPostChanged  = errors.New("post has changed since it was loaded")
+	ErrSlugTaken    = errors.New("slug is already in use")
+	ErrInvalidTags  = errors.New("tag IDs must identify existing, distinct tags")
+)
 
 type PostRepository interface {
 	Create(ctx context.Context, p *post.Post) error
 	GetByID(ctx context.Context, id string) (*post.Post, error)
 	GetBySlug(ctx context.Context, slug post.Slug) (*post.Post, error)
 	List(ctx context.Context, filter ListPostsFilter) ([]*post.Post, int64, error)
-	Update(ctx context.Context, p *post.Post) error
+	Update(ctx context.Context, id string, expectedUpdatedAt *time.Time, change func(*post.Post, time.Time) error) (*post.Post, error)
 	Delete(ctx context.Context, id string) error
-	Search(ctx context.Context, query string, page, pageSize int32) ([]*post.Post, int64, error)
 }
 
 type TagRepository interface {

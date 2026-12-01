@@ -3,10 +3,13 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useAdmin } from "../../../AdminProvider";
 import { AdminGate } from "../../../AdminGate";
 import { getUnpublishFlagForPublishButton } from "./publish-utils";
 import { uploadMedia } from "@/lib/admin-api";
+import { useBodyUpload } from "../../useBodyUpload";
+import { getPostChanges } from "@/lib/post-changes";
 import { toAdminErrorMessage } from "@/lib/admin-error";
 import { buildProofreadText } from "@/lib/admin-proofread";
 import { AiThinking } from "../../../AiThinking";
@@ -14,18 +17,17 @@ import type { Post } from "@/gen/blog/v1/post_pb";
 import { Post_Status } from "@/gen/blog/v1/post_pb";
 
 export default function EditPostPage() {
+  const { id } = useParams<{ id: string }>();
   return (
     <AdminGate>
-      <EditPostForm />
+      <EditPostForm key={id} id={id} />
     </AdminGate>
   );
 }
 
-function EditPostForm() {
+function EditPostForm({ id }: { id: string }) {
   const admin = useAdmin();
   const router = useRouter();
-  const params = useParams();
-  const id = typeof params.id === "string" ? params.id : "";
   const [post, setPost] = useState<Post | null>(null);
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
@@ -36,6 +38,7 @@ function EditPostForm() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
   const [aiKind, setAiKind] = useState<"summarize" | "draft" | "proofread" | null>(null);
   const [proofreadReport, setProofreadReport] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -43,21 +46,22 @@ function EditPostForm() {
   const [uploadingThumb, setUploadingThumb] = useState(false);
   const [uploadThumbError, setUploadThumbError] = useState("");
   const thumbInputRef = useRef<HTMLInputElement>(null);
-  const bodyInputRef = useRef<HTMLTextAreaElement>(null);
+  const { bodyInputRef, handleBodyUpload, uploadingBody } = useBodyUpload(admin, setBodyMarkdown, setError);
 
   const client = admin?.postClient;
   const aiClient = admin?.aiClient;
   const aiUnavailableMessage =
     "AI 機能を利用するにはログイン状態を確認してください。";
+  const changes = post && getPostChanges(post, { title, slug, bodyMarkdown, summary, thumbnailUrl, tagIds });
+  const hasUnsavedChanges = changes !== null && Object.keys(changes).length > 0;
 
   useEffect(() => {
-    if (!client || !id) {
-      setLoading(false);
-      return;
-    }
+    if (!client) return;
+    const controller = new AbortController();
     client
-      .getPost({ id })
+      .getPost({ id }, { signal: controller.signal })
       .then((res) => {
+        if (controller.signal.aborted) return;
         const p = res.post;
         if (p) {
           setPost(p);
@@ -69,13 +73,27 @@ function EditPostForm() {
           setTagIds((p.tagIds ?? []).join(", "));
         }
       })
-      .catch(() => setError("記事の取得に失敗しました"))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(toAdminErrorMessage(e, "記事の取得に失敗しました"));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [client, id]);
+
+  function handleMutationError(e: unknown, fallback: string) {
+    if (e instanceof ConnectError && e.code === Code.Aborted) {
+      setConflict(true);
+      setError("別の画面でこの記事が更新されました。最新版を開き、この画面の編集内容と照合してください。");
+      return;
+    }
+    setError(toAdminErrorMessage(e, fallback));
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!client || !id) return;
+    if (!client || !post || !hasUnsavedChanges || mutationDisabled) return;
     setError("");
     if (!title.trim()) {
       setError("タイトルを入力してください。");
@@ -83,41 +101,39 @@ function EditPostForm() {
     }
     setSubmitting(true);
     try {
-      await client.updatePost({
+      const res = await client.updatePost({
         id,
-        title: title.trim(),
-        slug: slug.trim() || undefined,
-        bodyMarkdown,
-        summary,
-        thumbnailUrl: thumbnailUrl.trim() || undefined,
-        tagIds: tagIds.trim() ? tagIds.split(",").map((s) => s.trim()).filter(Boolean) : [],
+        expectedUpdatedAt: post.updatedAt,
+        ...changes,
       });
-      setPost((prev) => (prev ? { ...prev, title: title.trim(), slug: slug.trim(), bodyMarkdown, summary, thumbnailUrl: thumbnailUrl.trim() } : null));
+      if (!res.post) throw new Error("更新結果を取得できませんでした");
+      setPost(res.post);
+      const savedSlug = res.post.slug;
+      setSlug((current) => current === slug ? savedSlug : current);
     } catch (e) {
-      setError(toAdminErrorMessage(e, "更新に失敗しました"));
+      handleMutationError(e, "更新に失敗しました");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handlePublish(unpublish: boolean) {
-    if (!client || !id) return;
+    if (!client || !post || mutationDisabled || (!unpublish && hasUnsavedChanges)) return;
     setError("");
     setSubmitting(true);
     try {
-      await client.publishPost({ id, unpublish });
-      router.refresh();
-      const res = await client.getPost({ id });
-      if (res.post) setPost(res.post);
+      const res = await client.publishPost({ id, unpublish, expectedUpdatedAt: post.updatedAt });
+      if (!res.post) throw new Error("公開状態の変更結果を取得できませんでした");
+      setPost(res.post);
     } catch (e) {
-      setError(toAdminErrorMessage(e, "公開状態の変更に失敗しました"));
+      handleMutationError(e, "公開状態の変更に失敗しました");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleDelete() {
-    if (!client || !id) return;
+    if (!client || mutationDisabled) return;
     if (!confirm("この記事を削除してもよろしいですか？")) return;
     setError("");
     setSubmitting(true);
@@ -225,38 +241,13 @@ function EditPostForm() {
     }
   }
 
-  async function handleBodyImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !admin) return;
-    e.target.value = "";
-    setError("");
-    try {
-      const { url } = await uploadMedia(file, {
-        adminKey: admin.adminKey || undefined,
-        sessionToken: admin.sessionToken || undefined,
-      });
-      const insert = `![画像](${url})`;
-      const ta = bodyInputRef.current;
-      if (ta) {
-        const start = ta.selectionStart;
-        const end = ta.selectionEnd;
-        const before = bodyMarkdown.slice(0, start);
-        const after = bodyMarkdown.slice(end);
-        setBodyMarkdown(before + insert + after);
-      } else {
-        setBodyMarkdown((prev) => prev + insert);
-      }
-    } catch (err) {
-      setError(toAdminErrorMessage(err, "画像のアップロードに失敗しました"));
-    }
-  }
-
   if (!admin?.isReady) return null;
   if (loading) return <p className="admin-muted">読み込み中…</p>;
   if (error && !post) return <p className="admin-error">{error}</p>;
   if (!post) return <p className="admin-muted">記事が見つかりません。</p>;
 
   const isPublished = post.status === Post_Status.PUBLISHED;
+  const mutationDisabled = conflict || submitting || uploadingBody || uploadingThumb;
 
   return (
     <>
@@ -278,6 +269,7 @@ function EditPostForm() {
             type="text"
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
+            onBlur={() => { if (!slug.trim()) setSlug(post.slug); }}
             className="admin-input"
           />
         </div>
@@ -296,10 +288,11 @@ function EditPostForm() {
               accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm"
               style={{ display: "none" }}
               id="body-image-upload-edit"
-              onChange={handleBodyImageUpload}
+              disabled={uploadingBody || submitting}
+              onChange={handleBodyUpload}
             />
             <label htmlFor="body-image-upload-edit" className="admin-label-btn">
-              画像・動画をアップロードして挿入
+              {uploadingBody ? "アップロード中…" : "画像・動画をアップロードして挿入"}
             </label>
           </div>
         </div>
@@ -358,6 +351,7 @@ function EditPostForm() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <input
               type="url"
+              disabled={uploadingThumb}
               value={thumbnailUrl}
               onChange={(e) => setThumbnailUrl(e.target.value)}
               placeholder="https://..."
@@ -373,7 +367,7 @@ function EditPostForm() {
             />
             <button
               type="button"
-              disabled={uploadingThumb}
+              disabled={uploadingThumb || submitting}
               onClick={() => thumbInputRef.current?.click()}
               className="admin-btn-secondary"
             >
@@ -431,14 +425,16 @@ function EditPostForm() {
           )}
         </div>
         {error && <p className="admin-error">{error}</p>}
+        {conflict && <Link href={`/admin/posts/${encodeURIComponent(id)}/edit`} target="_blank" rel="noopener noreferrer">最新版を別のタブで開く</Link>}
+        {!isPublished && hasUnsavedChanges && <p className="admin-muted">変更を保存すると公開できます。</p>}
         <div className="admin-form-actions">
-          <button type="submit" disabled={submitting} className="admin-btn">
+          <button type="submit" disabled={mutationDisabled || !hasUnsavedChanges} className="admin-btn">
             {submitting ? "保存中…" : "保存"}
           </button>
           <button
             type="button"
             onClick={() => handlePublish(getUnpublishFlagForPublishButton(isPublished))}
-            disabled={submitting}
+            disabled={mutationDisabled || (!isPublished && hasUnsavedChanges)}
             className="admin-btn admin-btn-secondary"
           >
             {isPublished ? "下書きに戻す" : "公開する"}
@@ -446,7 +442,7 @@ function EditPostForm() {
           <button
             type="button"
             onClick={handleDelete}
-            disabled={submitting}
+            disabled={mutationDisabled}
             className="admin-btn admin-btn-danger"
           >
             削除
