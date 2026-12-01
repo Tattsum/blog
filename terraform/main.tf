@@ -28,4 +28,9 @@ locals {
     R2_SECRET_ACCESS_KEY = var.r2_secret_access_key
   }
   r2_secret_names = local.use_r2 ? toset(["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"]) : toset([])
+  cloudflare_access = {
+    ACCESS_TEAM_DOMAIN = trimspace(var.access_team_domain)
+    ACCESS_AUD         = trimspace(var.access_aud)
+  }
+  cloudflare_access_enabled = alltrue([for value in values(local.cloudflare_access) : value != ""])
 }

@@ -45,6 +45,23 @@ variable "cloud_run_service_name" {
   description = "Cloud Run サービス名（本番は blog-backend を推奨。既存 blog-api から移行する場合は tfvars で明示）"
 }
 
+variable "access_team_domain" {
+  type        = string
+  default     = ""
+  description = "Cloudflare Access のチームドメイン（https://<team>.cloudflareaccess.com の形）。access_aud と両方指定すると、管理画面のログインに Access の JWT を求め、ADMIN_API_KEY を無効にする"
+
+  validation {
+    condition     = trimspace(var.access_team_domain) == "" || can(regex("^https://[^/?#@]+/?$", trimspace(var.access_team_domain)))
+    error_message = "access_team_domain は https://<team>.cloudflareaccess.com の形で指定してください（パスやクエリは付けない）。"
+  }
+}
+
+variable "access_aud" {
+  type        = string
+  default     = ""
+  description = "管理画面用の Cloudflare Access アプリケーションの AUD タグ。access_team_domain と両方指定するか、両方空にする"
+}
+
 variable "cors_allowed_origins" {
   type        = string
   default     = "https://tattsum.com,http://localhost:3000"

@@ -83,3 +83,51 @@ run "r2_credentials_use_secret_references" {
     error_message = "Previous R2 secret versions must remain available throughout the rollback window."
   }
 }
+
+run "cloudflare_access_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition = length([
+      for env in google_cloud_run_v2_service.blog_api.template[0].containers[0].env :
+      env.name if startswith(env.name, "ACCESS_")
+    ]) == 0
+    error_message = "Admin login must not require Cloudflare Access until both values are set."
+  }
+}
+
+run "cloudflare_access_values_reach_the_api" {
+  command = plan
+  variables {
+    access_team_domain = "https://team.example.invalid"
+    access_aud         = "blog-admin-aud"
+  }
+
+  assert {
+    condition = {
+      for env in google_cloud_run_v2_service.blog_api.template[0].containers[0].env :
+      env.name => env.value if startswith(env.name, "ACCESS_")
+      } == {
+      ACCESS_TEAM_DOMAIN = "https://team.example.invalid"
+      ACCESS_AUD         = "blog-admin-aud"
+    }
+    error_message = "The API must receive both Cloudflare Access values as plain environment variables."
+  }
+}
+
+run "cloudflare_access_requires_both_values" {
+  command = plan
+  variables {
+    access_team_domain = "https://team.example.invalid"
+  }
+  expect_failures = [google_cloud_run_v2_service.blog_api]
+}
+
+run "cloudflare_access_team_domain_must_be_an_https_origin" {
+  command = plan
+  variables {
+    access_team_domain = "team.example.invalid"
+    access_aud         = "blog-admin-aud"
+  }
+  expect_failures = [var.access_team_domain]
+}
