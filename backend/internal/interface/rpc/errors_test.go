@@ -1,34 +1,36 @@
-package rpc
+package rpc_test
 
 import (
 	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
+
+	"github.com/Tattsum/blog/backend/internal/interface/rpc"
 )
 
 func TestMapHandlerError_nil(t *testing.T) {
-	if MapHandlerError(nil) != nil {
+	if rpc.MapHandlerError(nil) != nil {
 		t.Fatal("expected nil")
 	}
 }
 
 func TestMapHandlerError_passThroughConnectError(t *testing.T) {
 	orig := connect.NewError(connect.CodeInvalidArgument, errors.New("bad input"))
-	out := MapHandlerError(orig)
-	if out != orig {
+	out := rpc.MapHandlerError(orig)
+	if !errors.Is(out, orig) {
 		t.Fatal("expected same connect error instance")
 	}
 }
 
 func TestMapHandlerError_wrapsPlainError(t *testing.T) {
 	plain := errors.New("sql: connection refused secret details")
-	out := MapHandlerError(plain)
+	out := rpc.MapHandlerError(plain)
 	if out == nil {
 		t.Fatal("expected error")
 	}
-	ce, ok := out.(*connect.Error)
-	if !ok {
+	var ce *connect.Error
+	if !errors.As(out, &ce) {
 		t.Fatalf("expected *connect.Error, got %T", out)
 	}
 	if ce.Code() != connect.CodeInternal {
@@ -41,12 +43,12 @@ func TestMapHandlerError_wrapsPlainError(t *testing.T) {
 
 func TestMapHandlerError_vertexPublisherModelNoAccess(t *testing.T) {
 	plain := errors.New(`Publisher Model foo does not have access`)
-	out := MapHandlerError(plain)
+	out := rpc.MapHandlerError(plain)
 	if out == nil {
 		t.Fatal("expected error")
 	}
-	ce, ok := out.(*connect.Error)
-	if !ok {
+	var ce *connect.Error
+	if !errors.As(out, &ce) {
 		t.Fatalf("expected *connect.Error, got %T", out)
 	}
 	if ce.Code() != connect.CodeFailedPrecondition {

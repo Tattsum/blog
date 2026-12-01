@@ -1,4 +1,4 @@
-package vertexai
+package vertexai_test
 
 import (
 	"context"
@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"google.golang.org/genai"
+
+	"github.com/Tattsum/blog/backend/internal/infrastructure/vertexai"
 )
 
 func TestNew_requiresProject(t *testing.T) {
-	_, err := New(context.Background(), Config{})
+	_, err := vertexai.New(context.Background(), vertexai.Config{})
 	if err == nil {
 		t.Fatal("expected error when project empty")
 	}
@@ -21,7 +23,9 @@ func TestNew_requiresProject(t *testing.T) {
 func TestGenerateTextSendsEntirePrompt(t *testing.T) {
 	prompt := strings.Repeat("文", 100_000) + "末尾"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Contents []genai.Content }
+		var req struct {
+			Contents []genai.Content `json:"contents"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Contents) != 1 || len(req.Contents[0].Parts) != 1 || req.Contents[0].Parts[0].Text != prompt {
 			t.Error("Gemini request did not include the entire prompt")
 		}
@@ -36,7 +40,7 @@ func TestGenerateTextSendsEntirePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := (&Client{genai: client, model: DefaultModel}).GenerateText(t.Context(), prompt)
+	out, err := vertexai.NewClientWithGenAI(client).GenerateText(t.Context(), prompt)
 	if err != nil || out != "ok" {
 		t.Fatalf("GenerateText = %q, %v", out, err)
 	}

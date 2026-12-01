@@ -1,7 +1,9 @@
-package rpc
+package rpc_test
 
 import (
 	"testing"
+
+	"github.com/Tattsum/blog/backend/internal/interface/rpc"
 )
 
 func TestSlugify(t *testing.T) {
@@ -21,7 +23,7 @@ func TestSlugify(t *testing.T) {
 		{"Go 1.21", "go-121"},
 	}
 	for _, tt := range tests {
-		got := Slugify(tt.in)
+		got := rpc.Slugify(tt.in)
 		if got != tt.want {
 			t.Errorf("Slugify(%q) = %q, want %q", tt.in, got, tt.want)
 		}
