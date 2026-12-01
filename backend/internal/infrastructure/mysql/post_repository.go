@@ -25,7 +25,7 @@ func NewPostRepository(db *sql.DB) *PostRepository {
 func (r *PostRepository) Create(ctx context.Context, p *post.Post) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("begin create post %s: %w", p.ID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -36,12 +36,15 @@ func (r *PostRepository) Create(ctx context.Context, p *post.Post) error {
 		p.CreatedAt, p.UpdatedAt, nullTime(p.PublishedAt),
 	)
 	if err != nil {
-		return postWriteError(err)
+		return postWriteError(fmt.Sprintf("insert post %s", p.ID), err)
 	}
 	if err := insertPostTags(ctx, tx, p.ID, p.TagIDs); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create post %s: %w", p.ID, err)
+	}
+	return nil
 }
 
 type postReader interface {
@@ -83,21 +86,24 @@ func getOnePost(ctx context.Context, reader postReader, predicate string, value 
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get post %s: %w", value, err)
 	}
 	rows, err := reader.QueryContext(ctx, `SELECT tag_id FROM post_tags WHERE post_id = ? ORDER BY tag_id`, p.ID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query tag ids of post %s: %w", p.ID, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var tagID string
 		if err := rows.Scan(&tagID); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan tag ids of post %s: %w", p.ID, err)
 		}
 		p.TagIDs = append(p.TagIDs, tagID)
 	}
-	return p, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tag ids of post %s: %w", p.ID, err)
+	}
+	return p, nil
 }
 
 func (r *PostRepository) List(ctx context.Context, filter repository.ListPostsFilter) ([]*post.Post, int64, error) {
@@ -128,12 +134,12 @@ func (r *PostRepository) List(ctx context.Context, filter repository.ListPostsFi
 
 	var count int64
 	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*)"+from, args...).Scan(&count); err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("count posts: %w", err)
 	}
 	listQuery := "SELECT " + postColumns(filter.OmitBody) + from + " ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?"
 	rows, err := r.db.QueryContext(ctx, listQuery, append(args, limit, offset)...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("list posts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -142,13 +148,13 @@ func (r *PostRepository) List(ctx context.Context, filter repository.ListPostsFi
 	for rows.Next() {
 		p, err := scanPost(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, fmt.Errorf("scan listed post: %w", err)
 		}
 		list = append(list, p)
 		postIDs = append(postIDs, p.ID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("iterate listed posts: %w", err)
 	}
 
 	tagMap, err := r.getTagIDsByPostIDs(ctx, postIDs)
@@ -164,7 +170,7 @@ func (r *PostRepository) List(ctx context.Context, filter repository.ListPostsFi
 func (r *PostRepository) Update(ctx context.Context, id string, expectedUpdatedAt *time.Time, change func(*post.Post, time.Time) error) (*post.Post, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin update post %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	p, err := getOnePost(ctx, tx, "p.id = ? FOR UPDATE", id)
@@ -191,25 +197,27 @@ func (r *PostRepository) Update(ctx context.Context, id string, expectedUpdatedA
 		p.Title, p.Slug.String(), p.BodyMarkdown, p.Summary, nullString(p.ThumbnailURL), int32(p.Status), p.UpdatedAt, nullTime(p.PublishedAt), id,
 	)
 	if err != nil {
-		return nil, postWriteError(err)
+		return nil, postWriteError(fmt.Sprintf("update post %s", id), err)
 	}
 	if !slices.Equal(oldTags, p.TagIDs) {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM post_tags WHERE post_id = ?", id); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("delete tags of post %s: %w", id, err)
 		}
 		if err := insertPostTags(ctx, tx, id, p.TagIDs); err != nil {
 			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("commit update post %s: %w", id, err)
 	}
 	return p, nil
 }
 
 func (r *PostRepository) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, "DELETE FROM posts WHERE id = ?", id)
-	return err
+	if _, err := r.db.ExecContext(ctx, "DELETE FROM posts WHERE id = ?", id); err != nil {
+		return fmt.Errorf("delete post %s: %w", id, err)
+	}
+	return nil
 }
 
 func (r *PostRepository) getTagIDsByPostIDs(ctx context.Context, postIDs []string) (map[string][]string, error) {
@@ -227,19 +235,19 @@ func (r *PostRepository) getTagIDsByPostIDs(ctx context.Context, postIDs []strin
 	)
 	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query tag ids of posts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := make(map[string][]string, len(postIDs))
 	for rows.Next() {
 		var postID, tagID string
 		if err := rows.Scan(&postID, &tagID); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan tag ids of posts: %w", err)
 		}
 		out[postID] = append(out[postID], tagID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("iterate tag ids of posts: %w", err)
 	}
 	for _, id := range postIDs {
 		if _, ok := out[id]; !ok {
@@ -257,18 +265,18 @@ func insertPostTags(ctx context.Context, tx *sql.Tx, postID string, tagIDs []str
 			if errors.As(err, &dbErr) && (dbErr.Number == 1062 || dbErr.Number == 1452) {
 				return repository.ErrInvalidTags
 			}
-			return err
+			return fmt.Errorf("insert tag %s of post %s: %w", tagID, postID, err)
 		}
 	}
 	return nil
 }
 
-func postWriteError(err error) error {
+func postWriteError(operation string, err error) error {
 	var dbErr *mysql.MySQLError
 	if errors.As(err, &dbErr) && dbErr.Number == 1062 {
 		return repository.ErrSlugTaken
 	}
-	return err
+	return fmt.Errorf("%s: %w", operation, err)
 }
 
 func nullTime(t *time.Time) any {

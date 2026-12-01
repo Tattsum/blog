@@ -135,6 +135,36 @@ func TestPostEditsWithMySQL(t *testing.T) {
 			t.Fatal("revision was not advanced")
 		}
 	})
+	t.Run("repository errors keep their RPC codes", func(t *testing.T) {
+		p := create(t)
+		other := create(t)
+		missingID := uuid.NewString()
+		tests := []struct {
+			name string
+			call func() error
+			want connect.Code
+		}{
+			{"update to a slug used by another post is AlreadyExists", func() error {
+				_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: p.Id, Slug: proto.String(other.Slug)}))
+				return err
+			}, connect.CodeAlreadyExists},
+			{"update of a missing post is NotFound", func() error {
+				_, err := server.UpdatePost(ctx, adminRequest(&blogv1.UpdatePostRequest{Id: missingID, Title: proto.String("x")}))
+				return err
+			}, connect.CodeNotFound},
+			{"publish of a missing post is NotFound", func() error {
+				_, err := server.PublishPost(ctx, adminRequest(&blogv1.PublishPostRequest{Id: missingID}))
+				return err
+			}, connect.CodeNotFound},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if got := connect.CodeOf(tt.call()); got != tt.want {
+					t.Fatalf("code = %v, want %v", got, tt.want)
+				}
+			})
+		}
+	})
 	t.Run("legacy updates preserve concurrent edits and publication", func(t *testing.T) {
 		p := create(t)
 		start := make(chan struct{})
