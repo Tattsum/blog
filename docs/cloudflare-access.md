@@ -52,7 +52,7 @@ Access を確かめるのは Login のときだけです。ログイン後のセ
 | --- | --- | --- |
 | `ACCESS_TEAM_DOMAIN` | Terraform 変数 `access_team_domain` | `https://<チーム名>.cloudflareaccess.com` の形。未認証で `/admin` を開いたときのリダイレクト先のホストと同じ |
 | `ACCESS_AUD` | Terraform 変数 `access_aud` | 管理画面用 Access アプリの「Application Audience (AUD) Tag」 |
-| `API_ORIGIN` | `frontend/wrangler.jsonc` の `vars` | Login の中継先。ローカルは `http://localhost:8080`、本番は `env.production.vars` の Cloud Run の URL |
+| `API_ORIGIN` | `frontend/.env.production` | Login の中継先（Cloud Run の URL）。OpenNext がビルド時に取り込み、実行時の `process.env` から読む。`next dev` では未設定なら `http://localhost:8080` を使う。`wrangler.jsonc` の `vars` には置かない（本番の Worker にトップレベルの値が入る） |
 
 `access_team_domain` と `access_aud` は、両方指定するか両方空にします。片方だけだと `terraform plan` が失敗し、API も起動しません。両方空のときは検証が無効で、ローカル開発と同じく Access なしでログインでき、`X-Admin-Key` も使えます。Cloud Run で無効のまま動いていると、API は起動時に警告ログを出します。
 

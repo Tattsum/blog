@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { relayLogin } from "./login-relay";
+import { loginApiOrigin, relayLogin } from "./login-relay";
 
 const apiOrigin = "https://blog-backend.example.run.app";
 
@@ -90,5 +90,16 @@ describe("relayLogin", () => {
 
     expect(res.status).toBe(500);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("loginApiOrigin", () => {
+  it.each([
+    ["本番は .env.production の API_ORIGIN を使う", { API_ORIGIN: apiOrigin, NODE_ENV: "production" }, apiOrigin],
+    ["本番で API_ORIGIN が無ければ中継先を決めない", { NODE_ENV: "production" }, undefined],
+    ["next dev では手元の API に中継する", { NODE_ENV: "development" }, "http://localhost:8080"],
+    ["next dev でも API_ORIGIN があればそれを使う", { API_ORIGIN: apiOrigin, NODE_ENV: "development" }, apiOrigin],
+  ] as const)("%s", (_, env, expected) => {
+    expect(loginApiOrigin(env)).toBe(expected);
   });
 });

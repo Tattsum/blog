@@ -740,7 +740,7 @@ Cloudflare Pages は Terraform での管理が難しいため、ここではダ�
 - **本番用**: `frontend/.env.production` と `env.production.vars.NEXT_PUBLIC_API_URL` には `https://tattsum.com/api` を指定します。Cloudflare が同一オリジンの `/api` を Cloud Run に転送します。
 - **Cloudflare ダッシュボードの「変数とシークレット」には `NEXT_PUBLIC_API_URL` を設定しない**。設定するとダッシュボードの値が優先され、リポジトリを更新しても反映されない。URL 変更時は `.env.production` と `wrangler.jsonc` の両方を更新し、push して再デプロイする。
 - **ドメイン・ルート**: `workers_dev: false` と `preview_urls: false` で、`blog.<アカウント>.workers.dev` とバージョンごとのプレビュー URL を無効にしている。管理画面を守る Cloudflare Access は `tattsum.com` に掛けているので、別のホスト名で同じ Worker を公開しないためである（[Cloudflare Access による管理画面の保護](cloudflare-access.md)）。`routes` にカスタムドメイン（例: `tattsum.com`）を `custom_domain: true` で記載すると、デプロイ時に Cloudflare が DNS と証明書を整備する。
-- **`API_ORIGIN`**: 管理画面のログインを中継する先（Cloud Run の URL）。`vars` にローカル用、`env.production.vars` に本番用を書く。wrangler の `vars` は環境に引き継がれないので両方に書く。Cloud Run のサービス名やプロジェクトを変えて URL が変わったときは、`terraform output cloud_run_url` の値に合わせて `env.production.vars.API_ORIGIN` を更新し、push して再デプロイする。
+- **`API_ORIGIN`**: 管理画面のログインを中継する先（Cloud Run の URL）。`frontend/.env.production` に書き、OpenNext がビルド時に Worker へ取り込む。`wrangler.jsonc` の `vars` には置かない。2026-12-01 に `vars` へ置いたところ、本番の Worker にトップレベルの `http://localhost:8080` が入り、中継が Cloudflare の error 1003 で失敗した。`next dev` では未設定なら `http://localhost:8080` を使う。Cloud Run のサービス名やプロジェクトを変えて URL が変わったときは、`terraform output cloud_run_url` の値に合わせて `.env.production` を更新し、push して再デプロイする。
 - ローカルで `npm run preview` や `npm run deploy` を実行するときは、このファイルが参照されます（`npx wrangler deploy` 単体では `.open-next` が無いため失敗します）。
 
 #### Cloudflare ダッシュボードの「変数とシークレット」について
