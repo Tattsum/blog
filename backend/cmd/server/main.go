@@ -108,39 +108,52 @@ func main() {
 		slog.Info("rpc handlers registered")
 
 		var mediaStorage uploadapp.MediaStorage
-		switch strings.ToLower(strings.TrimSpace(os.Getenv("MEDIA_STORAGE"))) {
+		mediaStorageKind := strings.ToLower(strings.TrimSpace(os.Getenv("MEDIA_STORAGE")))
+		switch mediaStorageKind {
 		case "gcs":
 			bucket := strings.TrimSpace(os.Getenv("GCS_MEDIA_BUCKET"))
 			if bucket == "" {
-				slog.Warn("GCS_MEDIA_BUCKET not set; upload disabled")
-			} else {
-				publicBaseURL := strings.TrimSpace(os.Getenv("GCS_PUBLIC_BASE_URL"))
-				gcs, err := media.NewGCSStorage(ctxBg, bucket, publicBaseURL)
-				if err != nil {
-					slog.Warn("GCS storage disabled", "err", err)
-				} else {
-					defer func() { _ = gcs.Close() }()
-					mediaStorage = gcs
-					slog.Info("media storage", "provider", "gcs", "bucket", bucket)
-				}
+				slog.Error("media storage initialization failed", "storage", "gcs", "missing_env", "GCS_MEDIA_BUCKET")
+				os.Exit(1)
 			}
+			publicBaseURL := strings.TrimSpace(os.Getenv("GCS_PUBLIC_BASE_URL"))
+			gcs, err := media.NewGCSStorage(ctxBg, bucket, publicBaseURL)
+			if err != nil {
+				slog.Error("media storage initialization failed", "storage", "gcs", "bucket", bucket, "err", err)
+				os.Exit(1)
+			}
+			defer func() { _ = gcs.Close() }()
+			mediaStorage = gcs
+			slog.Info("media storage", "provider", "gcs", "bucket", bucket)
 		case "r2":
 			accountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
 			accessKeyID := strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID"))
 			secretAccessKey := strings.TrimSpace(os.Getenv("R2_SECRET_ACCESS_KEY"))
 			bucket := strings.TrimSpace(os.Getenv("R2_BUCKET"))
 			publicBaseURL := strings.TrimSpace(os.Getenv("R2_PUBLIC_BASE_URL"))
-			if accountID == "" || accessKeyID == "" || secretAccessKey == "" || bucket == "" || publicBaseURL == "" {
-				slog.Warn("R2 env not set (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_BASE_URL); upload disabled")
-			} else {
-				r2, err := media.NewR2Storage(ctxBg, accountID, accessKeyID, secretAccessKey, bucket, publicBaseURL)
-				if err != nil {
-					slog.Warn("R2 storage disabled", "err", err)
-				} else {
-					mediaStorage = r2
-					slog.Info("media storage", "provider", "r2", "bucket", bucket)
+			var missingEnv []string
+			for _, e := range []struct{ name, value string }{
+				{"R2_ACCOUNT_ID", accountID},
+				{"R2_ACCESS_KEY_ID", accessKeyID},
+				{"R2_SECRET_ACCESS_KEY", secretAccessKey},
+				{"R2_BUCKET", bucket},
+				{"R2_PUBLIC_BASE_URL", publicBaseURL},
+			} {
+				if e.value == "" {
+					missingEnv = append(missingEnv, e.name)
 				}
 			}
+			if len(missingEnv) > 0 {
+				slog.Error("media storage initialization failed", "storage", "r2", "missing_env", missingEnv)
+				os.Exit(1)
+			}
+			r2, err := media.NewR2Storage(ctxBg, accountID, accessKeyID, secretAccessKey, bucket, publicBaseURL)
+			if err != nil {
+				slog.Error("media storage initialization failed", "storage", "r2", "bucket", bucket, "err", err)
+				os.Exit(1)
+			}
+			mediaStorage = r2
+			slog.Info("media storage", "provider", "r2", "bucket", bucket)
 		case "", "local":
 			if os.Getenv("K_SERVICE") != "" {
 				slog.Error("Cloud Run requires MEDIA_STORAGE=gcs or r2")
@@ -150,18 +163,14 @@ func main() {
 			baseURL := os.Getenv("BASE_URL")
 			local, err := media.NewLocalStorage(uploadDir, baseURL)
 			if err != nil {
-				slog.Warn("local media storage disabled", "err", err)
-			} else {
-				mediaStorage = local
-				mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(local.Dir()))))
-				slog.Info("media storage", "provider", "local", "dir", uploadDir)
+				slog.Error("media storage initialization failed", "storage", "local", "dir", uploadDir, "err", err)
+				os.Exit(1)
 			}
+			mediaStorage = local
+			mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(local.Dir()))))
+			slog.Info("media storage", "provider", "local", "dir", uploadDir)
 		default:
-			slog.Error("unknown MEDIA_STORAGE")
-			os.Exit(1)
-		}
-		if mediaStorage == nil {
-			slog.Error("media storage initialization failed")
+			slog.Error("unknown MEDIA_STORAGE", "value", mediaStorageKind)
 			os.Exit(1)
 		}
 		mux.Handle("/upload", uploadhandler.NewHandler(mediaStorage, adminKey, sessionStore))
