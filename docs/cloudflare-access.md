@@ -2,7 +2,7 @@
 
 管理画面（`/admin`）と管理者のログインを、Cloudflare Access（Zero Trust）で許可した人だけに限るための設計と手順です。translate.tattsum.com と同じ Cloudflare アカウント・同じ許可リストを使います。記事の閲覧は今までどおり誰でもできます。
 
-このリポジトリは公開されています。Access のチームドメイン、AUD タグ、許可したメールアドレスは、このファイルにもコミットにも PR にも書きません。値は Zero Trust のダッシュボードと、`.gitignore` 済みの `terraform/terraform.tfvars` にだけ置きます。
+このリポジトリは公開されています。Access のチームドメイン、AUD タグ、許可したメールアドレスは、このファイルにもコミットにも PR にも書きません。値は Zero Trust のダッシュボード、Cloud Run の環境変数、`.gitignore` 済みの `terraform/terraform.tfvars` にだけ置きます。
 
 ---
 
@@ -50,11 +50,11 @@ Access を確かめるのは Login のときだけです。ログイン後のセ
 
 | 設定 | 置き場所 | 備考 |
 | --- | --- | --- |
-| `ACCESS_TEAM_DOMAIN` | Terraform 変数 `access_team_domain` | `https://<チーム名>.cloudflareaccess.com` の形。未認証で `/admin` を開いたときのリダイレクト先のホストと同じ |
-| `ACCESS_AUD` | Terraform 変数 `access_aud` | 管理画面用 Access アプリの「Application Audience (AUD) Tag」 |
+| `ACCESS_TEAM_DOMAIN` | Cloud Run の環境変数。Terraform 変数 `access_team_domain` にも同じ値を書く | `https://<チーム名>.cloudflareaccess.com` の形。未認証で `/admin` を開いたときのリダイレクト先のホストと同じ |
+| `ACCESS_AUD` | Cloud Run の環境変数。Terraform 変数 `access_aud` にも同じ値を書く | 管理画面用 Access アプリの「Application Audience (AUD) Tag」 |
 | `API_ORIGIN` | `frontend/.env.production` | Login の中継先（Cloud Run の URL）。OpenNext がビルド時に取り込み、Worker は実行時に `process.env` から読む。`next dev` で未設定なら `http://localhost:8080` を使う |
 
-`access_team_domain` と `access_aud` は、両方指定するか両方空にします。片方だけだと `terraform plan` が失敗し、API も起動しません。両方空のときは検証が無効で、ローカル開発と同じく Access なしでログインでき、`X-Admin-Key` も使えます。Cloud Run で無効のまま動いていると、API は起動時に警告ログを出します。
+`access_team_domain` と `access_aud` は、両方指定するか両方空にします。片方だけだと `terraform plan` が失敗し、Cloud Run の環境変数に片方だけ入れた場合は API が起動しません。両方空のときは検証が無効で、ローカル開発と同じく Access なしでログインでき、`X-Admin-Key` も使えます。Cloud Run で無効のまま動いていると、API は起動時に警告ログを出します。
 
 ---
 
@@ -80,7 +80,7 @@ Zero Trust のダッシュボードで、translate.tattsum.com と同じアカ�
 - 利用可能なすべての ID プロバイダーを受け入れ、セッション期間は 24 時間にします。
 - 保存したら、アプリの AUD タグを控えます。
 
-作成後、未認証で次を確かめます。Cloudflare の公式ドキュメントには、パスの一致が前方一致か区切り単位かが書かれていません。このため、Login の中継パスが守られていることも、ここで実際に確かめます。
+作成後、未認証で次を確かめます。Cloudflare の公式ドキュメントには、パスの一致が前方一致か区切り単位かが書かれていません。このため、Login の中継パスが守られていることも、ここで実際に確かめます。2026-12-01 に作ったときは、`/admin`・`/admin/posts`・Login の中継パスが 302 になり、`/adminx` は Access の対象外（Next の 404）でした。パスは `/` で区切った単位で一致しています。
 
 ```bash
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://tattsum.com/admin
@@ -90,9 +90,52 @@ curl -s -o /dev/null -w '%{http_code}\n' https://tattsum.com/
 
 上の 2 つが 302 で `cloudflareaccess.com` へのリダイレクトになり、トップページは 200 のままであれば成功です。2 つ目（Login の中継パス）が 302 にならないときは、手順 3 に進まないでください。Access アプリのパスの指定を見直し、302 になるまで確かめ直します。続けて、許可したアカウントでブラウザから `/admin` を開き、ログインできることを確かめます。この時点の API はまだ JWT を検証していないので、ログインできても JWT が API まで届いていることの確認にはなりません。それを確かめられるのは手順 3 です。
 
+同じチームの別のアプリ（translate.tattsum.com など）に Access でログイン済みのブラウザでは、Access のログイン画面は出ずに、そのまま管理画面が開きます。Access の画面を確かめたいときは、シークレットウィンドウで開きます。
+
 ### 手順 3: API で Access の JWT を必須にする
 
-値を入れる前に `terraform init` で `versions.tf` のプロバイダに揃え、今のまま `terraform plan` して想定外の差分が無いことを確かめておきます。そのうえで `terraform/terraform.tfvars` に `access_team_domain` と `access_aud` を書き、`terraform plan` で Cloud Run の env に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` が足されるだけであることを確かめてから `terraform apply` します。新しいリビジョンに全トラフィックが向いたら、次を確かめます。
+Cloud Run の環境変数に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を足します。入れ方は、Terraform の state が本番と一致しているかで変わります。
+
+#### Terraform の state が本番と一致しているかを先に確かめる
+
+2026-12-01 の時点では一致していません。手元の `terraform/terraform.tfstate` には、次のリソースがありません。
+
+- API 専用の DB ユーザー（`google_sql_user.blog_api`）と、その DSN（`google_secret_manager_secret_version.blog_api_dsn`）
+- R2 の Secret Manager（`google_secret_manager_secret.r2` など）
+
+`terraform/README.md` の「3. Cloud SQL の準備と既存環境の切り替え」が、本番にまだ適用されていないためです。この状態で `terraform apply` すると、Access の 2 つの値と一緒に DB ユーザーの切り替えまで走ります。DB 側の権限を先に用意していなければ、API が DB に接続できず止まります。
+
+state にあるリソースは、値を出さずに次のように一覧できます。
+
+```bash
+jq -r '.resources[] | "\(.type).\(.name)"' terraform/terraform.tfstate | sort
+```
+
+#### state が一致していないとき: gcloud で環境変数だけを足す
+
+2026-12-01 の切り替えでは、この手順を使いました。先に、今の環境変数の名前だけを表示して、`ACCESS_` で始まるものが無いことを確かめます。値は表示しません。
+
+```bash
+gcloud run services describe blog-backend --project "$GCP_PROJECT_ID" --region asia-northeast1 \
+  --format='value(spec.template.spec.containers[0].env[].name)' | tr ';' '\n'
+```
+
+続けて、2 つの値を足します。新しいリビジョンが作られ、イメージとほかの設定はそのまま残ります。Cloud Run は、明示的に変えない設定を次のリビジョンに引き継ぐので、このあとの CI のデプロイ（イメージだけを更新する）でも値は残ります。
+
+```bash
+gcloud run services update blog-backend --project "$GCP_PROJECT_ID" --region asia-northeast1 \
+  --update-env-vars=ACCESS_TEAM_DOMAIN=<チームドメイン>,ACCESS_AUD=<AUD タグ>
+```
+
+あとで Terraform の切り替えを適用したときに値が消えないよう、`terraform/terraform.tfvars` にも `access_team_domain` と `access_aud` を書いておきます。
+
+#### state が一致しているとき: Terraform で入れる
+
+値を入れる前に `terraform init` で `versions.tf` のプロバイダに揃え、今のまま `terraform plan` して想定外の差分が無いことを確かめておきます。そのうえで `terraform/terraform.tfvars` に `access_team_domain` と `access_aud` を書き、`terraform plan` で Cloud Run の env に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` が足されるだけであることを確かめてから `terraform apply` します。
+
+#### 適用後の確認
+
+新しいリビジョンに全トラフィックが向いたら、次を確かめます。
 
 - 管理画面で一度ログアウトし、もう一度ログインできることを確かめます。Access の JWT が中継を通って API に届いていることを確かめられるのは、ここが初めてです。ログインできなければ、すぐに「戻し方」の手順で 2 つの値を空にします。
 - Cloudflare を通らない Login が拒否されることを確かめます。どちらも `permission_denied` が返れば成功です。
@@ -128,4 +171,11 @@ API が起動しないときは、Cloud Run のログで `cloudflare access conf
 
 ### 戻し方
 
-`access_team_domain` と `access_aud` を空にして `terraform apply` すると、Login は Access なしで通り、`X-Admin-Key` も再び使えるようになります。Access アプリを消すのはその後にしてください。API の検証を有効にしたまま Access アプリだけを消すと、Login に JWT が届かず、管理画面にログインできなくなります。
+Cloud Run から `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を外すと、Login は Access なしで通り、`X-Admin-Key` も再び使えるようになります。gcloud で入れた場合は、次のコマンドで外します。`terraform/terraform.tfvars` の 2 つの値も空にしておきます。残したまま次に `terraform apply` すると、検証が再び有効になります。
+
+```bash
+gcloud run services update blog-backend --project "$GCP_PROJECT_ID" --region asia-northeast1 \
+  --remove-env-vars=ACCESS_TEAM_DOMAIN,ACCESS_AUD
+```
+
+Terraform で入れた場合は、`access_team_domain` と `access_aud` を空にして `terraform apply` します。Access アプリを消すのは、どちらの場合も環境変数を外した後にしてください。API の検証を有効にしたまま Access アプリだけを消すと、Login に JWT が届かず、管理画面にログインできなくなります。
