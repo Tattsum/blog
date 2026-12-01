@@ -91,7 +91,7 @@
   - 共通ヘッダーに「管理」リンクを追加。
 - **AI 連携 UI（実施済み）**
   - バックエンド: `AIService`（Summarize / DraftSupport）を connect-go で実装。**Vertex AI 連携**: `GOOGLE_CLOUD_PROJECT` が設定されていれば `google.golang.org/genai`（BackendVertexAI）で Gemini を呼び出す。未設定時は従来どおりローカル要約／プレースホルダにフォールバック。
-  - Terraform: `terraform/vertex_ai.tf` で Cloud Run 実行 SA に `roles/aiplatform.user` を付与。`cloudrun.tf` で `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` を注入。任意で `VERTEX_GEMINI_MODEL`（デフォルト `gemini-2.0-flash-001`）でモデル変更可。
+  - Terraform は Cloud Run の実行サービスアカウントに `roles/aiplatform.user` を付与する。モデルと処理場所の既定値、環境変数は [AI モデルの設定](ai-model-providers.md#1-現状) を参照。
   - 管理画面: `/admin/posts/[id]/edit` に「本文から要約を生成」（Summarize）と「下書き支援」（DraftSupport）。提案本文はワンクリックで本文に反映可能。
 - **今後の作業**
   - トークン上限・タイムアウトの調整、利用コストの監視、プロンプトの A/B。

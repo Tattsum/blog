@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	defaultClaudeModel     = anthropic.ModelClaudeSonnet4_5_20250929
+	defaultClaudeModel     = "claude-sonnet-4-6"
 	defaultClaudeMaxTokens = int64(4096)
-	maxClaudePromptRunes   = 60_000
 )
 
 type VertexClaude struct {
@@ -50,7 +49,7 @@ func NewVertexClaudeFromEnv(ctx context.Context) (*VertexClaude, error) {
 		region = strings.TrimSpace(os.Getenv("GCP_REGION"))
 	}
 	if region == "" {
-		region = "us-central1"
+		region = "us-east5"
 	}
 	model := strings.TrimSpace(os.Getenv("VERTEX_CLAUDE_MODEL"))
 	return NewVertexClaude(ctx, project, region, model)
@@ -60,7 +59,6 @@ func (a *VertexClaude) GenerateText(ctx context.Context, prompt string) (string,
 	if a == nil {
 		return "", nil
 	}
-	prompt = truncateRunes(prompt, maxClaudePromptRunes)
 	if prompt == "" {
 		return "", nil
 	}
@@ -88,15 +86,4 @@ func (a *VertexClaude) GenerateText(ctx context.Context, prompt string) (string,
 		}
 	}
 	return strings.TrimSpace(b.String()), nil
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 || len(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "\n\n…(truncated)"
 }

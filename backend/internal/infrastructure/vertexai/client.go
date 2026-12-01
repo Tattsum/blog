@@ -9,10 +9,7 @@ import (
 	"google.golang.org/genai"
 )
 
-const (
-	DefaultModel   = "gemini-2.0-flash-001"
-	maxPromptRunes = 60_000
-)
+const DefaultModel = "gemini-3.5-flash-lite"
 
 type Client struct {
 	genai *genai.Client
@@ -31,17 +28,21 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	}
 	loc := strings.TrimSpace(cfg.Location)
 	if loc == "" {
-		loc = "us-central1"
+		loc = "us"
 	}
 	model := strings.TrimSpace(cfg.Model)
 	if model == "" {
 		model = DefaultModel
 	}
-	c, err := genai.NewClient(ctx, &genai.ClientConfig{
+	clientConfig := &genai.ClientConfig{
 		Project:  cfg.Project,
 		Location: loc,
 		Backend:  genai.BackendVertexAI,
-	})
+	}
+	if loc == "us" || loc == "eu" {
+		clientConfig.HTTPOptions.BaseURL = "https://aiplatform." + loc + ".rep.googleapis.com/"
+	}
+	c, err := genai.NewClient(ctx, clientConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +56,14 @@ func NewFromEnv(ctx context.Context) (*Client, error) {
 	}
 	cfg := Config{
 		Project:  project,
-		Location: strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_LOCATION")),
+		Location: strings.TrimSpace(os.Getenv("VERTEX_GEMINI_LOCATION")),
 		Model:    strings.TrimSpace(os.Getenv("VERTEX_GEMINI_MODEL")),
 	}
-	if cfg.Location == "" {
-		cfg.Location = os.Getenv("GCP_REGION") // Makefile 等で使っている場合
+	if cfg.Location == "" && cfg.Model != "" && cfg.Model != DefaultModel {
+		cfg.Location = strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_LOCATION"))
+		if cfg.Location == "" {
+			cfg.Location = strings.TrimSpace(os.Getenv("GCP_REGION"))
+		}
 	}
 	return New(ctx, cfg)
 }
@@ -68,7 +72,6 @@ func (c *Client) GenerateText(ctx context.Context, prompt string) (string, error
 	if c == nil || c.genai == nil {
 		return "", errors.New("vertexai: client is nil")
 	}
-	prompt = truncate(prompt, maxPromptRunes)
 	if prompt == "" {
 		return "", nil
 	}
@@ -84,15 +87,4 @@ func (c *Client) GenerateText(ctx context.Context, prompt string) (string, error
 	}
 	out := resp.Text()
 	return strings.TrimSpace(out), nil
-}
-
-func truncate(s string, max int) string {
-	if max <= 0 || len(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "\n\n…(truncated)"
 }

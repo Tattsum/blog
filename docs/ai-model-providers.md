@@ -1,6 +1,6 @@
 # AI モデル・プロバイダ拡張（設計メモ）
 
-**目的**: 現状は Vertex 上の **Gemini のみ** を `google.golang.org/genai` で呼び出している。ここを **Vertex AI 経由の他モデル** および **必要に応じた外部 API** も選べるようにするための方針を先にドキュメント化する（実装は後続）。
+記事の要約、下書き支援、校正、スラグ生成には Vertex AI の Gemini または Claude を使う。管理画面から選択でき、指定を省いた場合はサーバーの `AI_PROVIDER` に従う。
 
 **関連**: [implementation-plan.md](implementation-plan.md) フェーズ 3（AI）、[setup-deploy-checklist.md](setup-deploy-checklist.md) §6.3 Vertex AI。
 
@@ -11,8 +11,9 @@
 | 項目 | 内容 |
 | --- | --- |
 | 実装箇所 | `backend/internal/infrastructure/vertexai`、`rpc.AIServer` |
-| 利用 SDK | `google.golang.org/genai`（`BackendVertexAI`） |
-| モデル指定 | 環境変数 `VERTEX_GEMINI_MODEL`（既定 `gemini-2.0-flash-001` 等） |
+| 利用 SDK | Gemini は Google Gen AI Go SDK、Claude は Anthropic Go SDK の Vertex クライアント |
+| Gemini | `VERTEX_GEMINI_MODEL` の既定は `gemini-3.5-flash-lite`。処理場所は `VERTEX_GEMINI_LOCATION` で指定し、既定は米国マルチリージョン `us` |
+| Claude | `VERTEX_CLAUDE_MODEL` の既定は `claude-sonnet-4-6`。処理場所は `GOOGLE_CLOUD_LOCATION` または `GCP_REGION` で指定し、既定は `us-east5` |
 | フォールバック | `GOOGLE_CLOUD_PROJECT` 未設定時はローカル要約／プレースホルダ |
 
 ---
@@ -72,7 +73,7 @@ Google Cloud のドキュメント上、大きく次のような提供形態が�
 1. **Phase A（まず実装しやすい）**  
    - 環境変数または Secret Manager で  
      `AI_PROVIDER=vertex-gemini`  
-     `AI_MODEL=gemini-2.0-flash-001`  
+     `VERTEX_GEMINI_MODEL=gemini-3.5-flash-lite`
      のように **単一プロバイダ・単一モデル**。
 
 2. **Phase B**  
@@ -85,7 +86,7 @@ Google Cloud のドキュメント上、大きく次のような提供形態が�
 
 - **API キーは Secret Manager**。Cloud Run からは env の `value_source.secret_key_ref` で注入。
 - **プロンプト・レスポンス本文をアプリログに出さない**（デバッグ時もマスクまたはサンプリングのみ）。
-- **レート制限・入力長上限**はプロバイダ共通でミドルウェア化（既存の truncate を拡張）。
+- 要約・下書き支援・校正は、入力が10万 Unicode 文字を超えると RPC でエラーを返す。受け付けた文章は末尾までプロバイダに送る。
 
 ### 4.5 エラーとフォールバック
 
@@ -98,7 +99,7 @@ Google Cloud のドキュメント上、大きく次のような提供形態が�
 
 - [x] `TextGenerator` IF の定義（`internal/application/ai`）。リクエスト/レスポンスは現状プロンプト文字列のみで十分のため、拡張時に `GenerateRequest` 等を追加する。
 - [x] 現行 `vertexai.Client` を `application/ai.VertexGemini` アダプタとしてラップ（`AIServer` は `ai.TextGenerator` のみに依存）
-- [x] **Vertex Partner（Claude）1 本**: `application/ai.VertexClaude` — `github.com/anthropics/anthropic-sdk-go` + `vertex.WithCredentials`（ADC）。`AI_PROVIDER=vertex-claude` のとき Gemini より優先。モデルは `VERTEX_CLAUDE_MODEL`（省略時 `claude-sonnet-4-5-20250929`）。リージョン・モデルは GCP での提供状況に依存。
+- [x] `application/ai.VertexClaude` は ADC で認証する。`AI_PROVIDER=vertex-claude` で Claude を既定にできる。
 - [ ] その他 Partner / MaaS（DeepSeek 等）の追加アダプタ
 - [ ] OpenAI / Anthropic 直用の薄いクライアント（http.Client + タイムアウト）
 - [ ] 設定読み込み（env / tfvars の方針）
@@ -107,13 +108,12 @@ Google Cloud のドキュメント上、大きく次のような提供形態が�
 
 ---
 
-## 6. 参照リンク（2026 年 3 月時点の出発点）
+## 6. 参照リンク
+
+- [Gemini 3.5 Flash-Lite の提供状況と処理場所](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite)
+- [Claude Sonnet 4.6 の提供状況と処理場所](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/sonnet-4-6)
 
 - [Vertex AI partner models](https://cloud.google.com/vertex-ai/generative-ai/docs/partner-models/use-partner-models)
 - [DeepSeek models on Vertex AI](https://cloud.google.com/vertex-ai/generative-ai/docs/maas/deepseek)
 - [Open models MaaS](https://cloud.google.com/vertex-ai/generative-ai/docs/maas/use-open-models)
-- [Google Gen AI Go SDK (genai)](https://pkg.go.dev/google.golang.org/genai) — Gemini 向け。パートナーモデルは別クライアントの可能性あり。
-
----
-
-このドキュメントは **実装の前段**として置く。実装時は ADR を 1 本追加し、最初に **Vertex 上の 1 パートナーモデル（例: Claude または DeepSeek）を 1 本だけ**繋いでから、OpenAI 直などを増やすと安全。
+- [Google Gen AI Go SDK (genai)](https://pkg.go.dev/google.golang.org/genai)
