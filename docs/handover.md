@@ -16,6 +16,7 @@
   - [セットアップ・デプロイ手順（詳細）](setup-deploy-checklist.md)
   - [フロントエンドデザイン方針（Zenn 風・ダークモード）](frontend-design.md)
   - [AI モデル・プロバイダ拡張（Claude / DeepSeek / OpenAI 等・設計メモ）](ai-model-providers.md)
+  - [Cloudflare Access による管理画面の保護](cloudflare-access.md)
 
 ---
 
@@ -115,7 +116,7 @@
 - マイグレーション用の `MIGRATION_PASSWORD` または `MIGRATION_DSN` とデプロイ用 IAM を [setup-deploy-checklist.md 8.3](setup-deploy-checklist.md#83-デプロイ時のマイグレーションci-で実行) にまとめた。
 - **Cloudflare Pages / OpenNext**: `frontend/package.json` の **`name` は `blog` にすること**。`frontend` のままだと wrangler が生成する `WORKER_SELF_REFERENCE` が存在しない Worker 名を参照し、デプロイが失敗する。
 - **Cloudflare の `NEXT_PUBLIC_API_URL`**: **ダッシュボードの「変数とシークレット」には設定しない**。リポジトリの `frontend/.env.production` と `frontend/wrangler.jsonc` の `env.production.vars` を正とし、URL 変更時はここだけ更新して push すればよい。
-- **記事の公開範囲**: 記事はログイン不要で URL を知っていれば閲覧可能（公開記事のみ）。投稿・編集・削除は管理者のみ（計画書に Google ログインの拡張を追記済み）。
+- **記事の公開範囲**: 記事はログイン不要で URL を知っていれば閲覧可能（公開記事のみ）。投稿・編集・削除は管理者のみ（計画書に Google ログインの拡張を追記済み）。管理画面 `/admin` と管理者のログインは Cloudflare Access で許可した人だけに限る（[Cloudflare Access による管理画面の保護](cloudflare-access.md)）。
 
 ---
 

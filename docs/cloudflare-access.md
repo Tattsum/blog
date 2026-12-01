@@ -1,0 +1,128 @@
+# Cloudflare Access による管理画面の保護
+
+管理画面（`/admin`）と管理者のログインを、Cloudflare Access（Zero Trust）で許可した人だけに限るための設計と手順です。translate.tattsum.com と同じ Cloudflare アカウント・同じ許可リストを使います。記事の閲覧は今までどおり誰でもできます。
+
+このリポジトリは公開されています。Access のチームドメイン、AUD タグ、許可したメールアドレスは、このファイルにもコミットにも PR にも書きません。値は Zero Trust のダッシュボードと、`.gitignore` 済みの `terraform/terraform.tfvars` にだけ置きます。
+
+---
+
+## 仕組み
+
+### 守るもの・守らないもの
+
+記事のページ、公開記事とタグを返す RPC、`/asset/*` の画像は、Access の外に置いたままです。読者や検索エンジンへの影響はありません。
+
+Access で守るのは `tattsum.com/admin` 以下です。未認証のブラウザは Access のログイン画面へリダイレクトされます。
+
+ただし `/admin` は画面を配るだけで、管理操作の実体は Cloud Run の API です。API は `run.app` の URL でも `tattsum.com/api` でも直接呼べるので、エッジの Access だけでは管理操作を止められません。そこで、管理者のセッションを発行する唯一の入口である `AuthService.Login` を、API 側で Access の JWT を検証してから処理するようにしています。
+
+### Login の経路
+
+管理画面は Login だけを同一オリジンの `/admin/api/blog.v1.AuthService/Login` に送ります。このパスは `/admin` 以下なので、Access は検証済みの JWT を `Cf-Access-Jwt-Assertion` ヘッダーに付けてフロントの Worker に渡します。Worker の route handler（`frontend/src/app/admin/api/blog.v1.AuthService/Login/route.ts`）は、このヘッダーと Connect のヘッダーだけを残して、`API_ORIGIN`（Cloud Run の URL）の Login へ中継します。Cookie・`Authorization`・`X-Admin-Key` は中継しません。
+
+ほかの管理 RPC と `/upload` は、今までどおり `tattsum.com/api` にセッショントークン付きで送ります。大きな動画のアップロードを Worker で中継しないためです。
+
+### API が確かめること
+
+API に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定すると、Login は次をすべて満たす JWT が無いかぎり、メールとパスワードを照合する前に `permission_denied` を返します。
+
+- 署名が RS256 で、チームドメインの `/cdn-cgi/access/certs` が配る鍵で検証できる。
+- `iss` がチームドメインと一致する。
+- `aud` に管理画面用アプリの AUD タグが含まれる。同じチームの translate 用アプリの JWT は、`iss` と鍵が同じでも `aud` が違うので通りません。
+- `exp` と `nbf` が有効期間内である。
+- `email` クレームがある。サービストークンの JWT には `email` が無いので通りません。
+
+チームドメインから公開鍵を取得できない（応答が 200 以外、接続できない、5 秒以内に応答が無い）ときは、トークンの良し悪しを判断できないので `unavailable` を返し、Error ログを出します。どちらの場合もログインは通しません。
+
+同じ設定のとき、API は `ADMIN_API_KEY` を無視し、`X-Admin-Key` では管理操作ができなくなります。静的な鍵は Login を通らずに管理者権限を得られるので、残すと Access を迂回できるためです。
+
+### 受け入れているリスク
+
+Access を確かめるのは Login のときだけです。ログイン後のセッショントークンは、Cloudflare を通らない経路（`run.app` 直や `tattsum.com/api` 直）からも有効期限（24 時間）まで使えます。Access の許可リストから人を外しても、その人がすでに持っているセッションは最長 24 時間残ります。すぐに止めたいときは、DB 管理者が `admin_sessions` から該当する行を削除します。
+
+### その他の閉じた経路
+
+`frontend/wrangler.jsonc` で `workers_dev` と `preview_urls` を `false` にしています。ホスト名に掛けた Access は `blog.<アカウント>.workers.dev` やバージョンごとのプレビュー URL を守らないので、これらは使いません。
+
+---
+
+## 設定値の置き場所
+
+| 設定 | 置き場所 | 備考 |
+| --- | --- | --- |
+| `ACCESS_TEAM_DOMAIN` | Terraform 変数 `access_team_domain` | `https://<チーム名>.cloudflareaccess.com` の形。未認証で `/admin` を開いたときのリダイレクト先のホストと同じ |
+| `ACCESS_AUD` | Terraform 変数 `access_aud` | 管理画面用 Access アプリの「Application Audience (AUD) Tag」 |
+| `API_ORIGIN` | `frontend/wrangler.jsonc` の `vars` | Login の中継先。ローカルは `http://localhost:8080`、本番は `env.production.vars` の Cloud Run の URL |
+
+`access_team_domain` と `access_aud` は、両方指定するか両方空にします。片方だけだと `terraform plan` が失敗し、API も起動しません。両方空のときは検証が無効で、ローカル開発と同じく Access なしでログインでき、`X-Admin-Key` も使えます。Cloud Run で無効のまま動いていると、API は起動時に警告ログを出します。
+
+---
+
+## 切り替え手順
+
+順番を守ってください。手順 3 を手順 2 より先に行うと、Access の JWT がどこからも届かず、誰も管理画面にログインできなくなります。
+
+### 手順 1: コードをデプロイする（検証はまだ無効）
+
+API は main への push で CI がデプロイし、フロントは Cloudflare の Git 連携でデプロイされます。Terraform の Access の値はまだ入れません。
+
+- `https://blog.<アカウント>.workers.dev/` が 200 を返さなくなったことを確かめます。
+- 管理画面に今までどおりメールとパスワードでログインできることを確かめます。
+
+### 手順 2: Access アプリを作る
+
+Zero Trust のダッシュボードで、translate.tattsum.com と同じアカウントを開きます。
+
+- Access controls → Applications → Add an application → セルフホスト → パブリック DNS を選びます。
+- サブドメインは空、ドメインは `tattsum.com`、パスは `admin` にします。
+- ポリシーは translate.tattsum.com と同じ許可リストのポリシーを選びます。そのポリシーが translate のアプリに紐づいたレガシーなポリシーで選べないときは、再利用可能なポリシーに変換してから選びます。
+- 利用可能なすべての ID プロバイダーを受け入れ、セッション期間は 24 時間にします。
+- 保存したら、アプリの AUD タグを控えます。
+
+作成後、未認証で次を確かめます。Cloudflare の公式ドキュメントには、パスの一致が前方一致か区切り単位かが書かれていません。このため、Login の中継パスが守られていることも、ここで実際に確かめます。
+
+```bash
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://tattsum.com/admin
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' -X POST https://tattsum.com/admin/api/blog.v1.AuthService/Login
+curl -s -o /dev/null -w '%{http_code}\n' https://tattsum.com/
+```
+
+上の 2 つが 302 で `cloudflareaccess.com` へのリダイレクトになり、トップページは 200 のままであれば成功です。2 つ目（Login の中継パス）が 302 にならないときは、手順 3 に進まないでください。Access アプリのパスの指定を見直し、302 になるまで確かめ直します。続けて、許可したアカウントでブラウザから `/admin` を開き、ログインできることを確かめます。この時点の API はまだ JWT を検証していないので、ログインできても JWT が API まで届いていることの確認にはなりません。それを確かめられるのは手順 3 です。
+
+### 手順 3: API で Access の JWT を必須にする
+
+値を入れる前に `terraform init` で `versions.tf` のプロバイダに揃え、今のまま `terraform plan` して想定外の差分が無いことを確かめておきます。そのうえで `terraform/terraform.tfvars` に `access_team_domain` と `access_aud` を書き、`terraform plan` で Cloud Run の env に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` が足されるだけであることを確かめてから `terraform apply` します。新しいリビジョンに全トラフィックが向いたら、次を確かめます。
+
+- 管理画面で一度ログアウトし、もう一度ログインできることを確かめます。Access の JWT が中継を通って API に届いていることを確かめられるのは、ここが初めてです。ログインできなければ、すぐに「戻し方」の手順で 2 つの値を空にします。
+- Cloudflare を通らない Login が拒否されることを確かめます。どちらも `permission_denied` が返れば成功です。
+
+```bash
+API="$(terraform -chdir=terraform output -raw cloud_run_url)"
+for base in "$API" https://tattsum.com/api; do
+  curl -s -X POST -H 'Content-Type: application/json' \
+    -d '{"email":"nobody@example.com","password":"x"}' \
+    "$base/blog.v1.AuthService/Login"
+  echo
+done
+```
+
+- 公開記事の一覧が引き続き取れることを確かめます。
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' \
+  -d '{"pageSize":1}' https://tattsum.com/api/blog.v1.PostService/ListPosts
+```
+
+手順 3 より前に発行したセッションは、最長 24 時間で失効します。すぐに無効にしたいときは、DB 管理者が `admin_sessions` の行を削除します。
+
+### ログインできないとき
+
+管理画面のログインで「Cloudflare Access の認証を確認できませんでした。ページを再読み込みしてから…」と出るときは、Access のセッションが切れているか、Login に JWT が届いていません。`/admin` を再読み込みして Access に入り直してから、もう一度ログインします。それでも続くときは、Cloud Run のログで `login rejected without Cloudflare Access` を探し、手順 2 の 2 つ目の確認をやり直します。
+
+「しばらくしてから…」と出るときは、API が Access の公開鍵を取得できていません。Cloud Run のログに `cloudflare access keys unavailable` が Error で出ます。`access_team_domain` の値と、Cloud Run からチームドメインへの外向きの通信を確かめます。
+
+API が起動しないときは、Cloud Run のログで `cloudflare access configuration` を探します。`access_team_domain` と `access_aud` の片方だけが入っているか、チームドメインの形が違います。
+
+### 戻し方
+
+`access_team_domain` と `access_aud` を空にして `terraform apply` すると、Login は Access なしで通り、`X-Admin-Key` も再び使えるようになります。Access アプリを消すのはその後にしてください。API の検証を有効にしたまま Access アプリだけを消すと、Login に JWT が届かず、管理画面にログインできなくなります。

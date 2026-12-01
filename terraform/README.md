@@ -83,6 +83,8 @@ API は `blog_api`、CI のマイグレーションは `migrate` を使います
 
 ### 管理 API キーだけをローテーションする場合
 
+`access_team_domain` と `access_aud` を指定して Cloudflare Access の検証を有効にした環境では、API は `ADMIN_API_KEY` を無視します。以下の手順は検証が無効な環境でだけ使います。
+
 `ADMIN_API_KEY` は Secret Manager の `latest` を環境変数として参照します。新しいバージョンを有効にしても、すでに起動しているインスタンスの値は変わりません。既存の手動ローテーションを使う場合も、新しいキーを登録した後に同じイメージで新しいリビジョンを作成します。たとえば `gcloud run services update` の `--update-env-vars=ADMIN_API_KEY_VERSION=<新しいバージョン番号>` により、秘密値をコマンドに含めずリビジョンを発行できます。全トラフィックを新しいリビジョンに向け、旧リビジョンに直接届くタグ付き URL がないことも確認します。新キーが通り、旧キーが拒否されたことを確認してから、旧バージョンを無効化します。運用で使った一時的な環境変数を Terraform から取り除く場合も、新リビジョンと配信先を確認してください。[Cloud Run のシークレット読み込み](https://cloud.google.com/run/docs/configuring/services/secrets)
 
 ## リソース一覧
@@ -91,7 +93,7 @@ API は `blog_api`、CI のマイグレーションは `migrate` を使います
 | --- | --- |
 | Cloud SQL (MySQL 8.0) | インスタンス `blog-mysql` + データベース `blog` |
 | Secret Manager | `DATABASE_DSN`（Unix ソケット用 DSN）、`ADMIN_API_KEY`、R2 利用時のアクセスキー ID と秘密鍵 |
-| Cloud Run v2 | サービス名は `cloud_run_service_name`（既定 `blog-backend`）。シークレット・Cloud SQL 接続・メディアストレージ用 env 付き |
+| Cloud Run v2 | サービス名は `cloud_run_service_name`（既定 `blog-backend`）。シークレット・Cloud SQL 接続・メディアストレージ用 env 付き。`access_team_domain` と `access_aud` を指定すると、管理画面のログインに Cloudflare Access の JWT を求める（[手順](../docs/cloudflare-access.md)） |
 | GCS IAM（オプション） | `media_storage=gcs` かつ `gcs_media_bucket` 設定時、当該バケットに Cloud Run 実行 SA の `objectCreator` を付与 |
 
 メディアストレージ（`media_storage`）を `gcs` または `r2` にすると、アップロード先が永続ストレージになり、Cloud Run 再起動後も画像が消えません。手順は [setup-deploy-checklist.md](../docs/setup-deploy-checklist.md) の「6.6 メディアアップロードを GCS または R2 で永続化する」を参照してください。
