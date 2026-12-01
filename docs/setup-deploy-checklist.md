@@ -407,7 +407,7 @@ gcloud artifacts repositories create blog-repo \
      - `curl -sS "https://blog-backend-PROJECT_NUMBER.asia-northeast1.run.app/health"` → **`ok`** が返れば API は生きている。
      - ルート **`/`** で `404 page not found`（text/plain）とアプリのヘッダーが返る場合も、コンテナには届いている。
    - 同一オリジンの `/api` を利用するフロントでは、プロキシの転送先に応答を確認した Cloud Run サービス URL を指定します。
-   - 本番の `NEXT_PUBLIC_API_URL` は `/api` とし、取得した Cloud Run の URL を同一オリジンプロキシの転送先に指定します。
+   - 本番の `NEXT_PUBLIC_API_URL` は同一オリジンの絶対 URL `https://tattsum.com/api` とし、取得した Cloud Run の URL を同一オリジンプロキシの転送先に指定します。Server Component の取得は相対 URL を解決できないため、`/api` だけにはしません（[7.6](#76-手順-4-環境変数と-wrangler-設定) と同じ値）。
 
 ### 6.3 管理ユーザー（seed）の作成
 
