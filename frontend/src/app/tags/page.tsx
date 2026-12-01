@@ -2,25 +2,31 @@ import Link from "next/link";
 import { tagClient } from "@/lib/api";
 import type { Tag } from "@/gen/blog/v1/tag_pb";
 import { Header } from "@/components/Header";
+import { Pagination } from "@/components/Pagination";
+import { pageNumber, type ListSearchParams } from "@/lib/pagination";
+
+const pageSize = 100;
 
 export const metadata = {
   title: "タグ一覧 | ブログ",
   description: "ブログのタグ一覧",
 };
 
-export default async function TagsPage() {
+export default async function TagsPage({ searchParams }: { searchParams: ListSearchParams }) {
+  const page = pageNumber((await searchParams).page);
   let tags: Tag[] = [];
+  let totalCount = 0;
   let error: string | null = null;
 
   try {
     const res = await tagClient.listTags({
-      page: 1,
-      pageSize: 100,
+      page,
+      pageSize,
     });
-    tags = res.tags ?? [];
-  } catch (e) {
-    error =
-      e instanceof Error ? e.message : "タグ一覧の取得に失敗しました。";
+    tags = res.tags;
+    totalCount = res.totalCount;
+  } catch {
+    error = "タグ一覧の取得に失敗しました。";
   }
 
   return (
@@ -62,6 +68,7 @@ export default async function TagsPage() {
         </ul>
       )}
 
+      {!error && <Pagination pathname="/tags" page={page} pageSize={pageSize} totalCount={totalCount} />}
       <p style={{ marginTop: 24 }}>
         <Link href="/" style={{ color: "var(--muted)" }}>
           ← トップに戻る

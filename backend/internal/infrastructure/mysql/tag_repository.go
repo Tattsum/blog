@@ -66,7 +66,7 @@ func (r *TagRepository) List(ctx context.Context, page, pageSize int32) ([]*tag.
 		return nil, 0, err
 	}
 
-	rows, err := r.db.QueryContext(ctx, `SELECT id, name, slug, created_at FROM tags ORDER BY name LIMIT ? OFFSET ?`, pageSize, offset)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, name, slug, created_at FROM tags ORDER BY name, id LIMIT ? OFFSET ?`, pageSize, offset)
 	if err != nil {
 		return nil, 0, err
 	}

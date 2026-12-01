@@ -714,7 +714,7 @@ textarea:focus-visible,
   margin-bottom: 16px;
 }
 
-.admin-filter-buttons button {
+.admin-filter-buttons a {
   min-height: 44px;
   padding: 10px 14px;
   font-size: 1rem;
@@ -725,13 +725,13 @@ textarea:focus-visible,
   cursor: pointer;
 }
 
-.admin-filter-buttons button.active {
+.admin-filter-buttons a[aria-current] {
   background: var(--foreground);
   color: var(--background);
   border-color: var(--foreground);
 }
 
-.admin-filter-buttons button:not(.active):hover {
+.admin-filter-buttons a:not([aria-current]):hover {
   background: var(--code-bg);
 }
 
@@ -822,4 +822,11 @@ textarea:focus-visible,
   .ai-dots span {
     animation: none;
   }
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-block: 1rem;
 }
