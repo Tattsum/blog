@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"time"
@@ -14,6 +15,8 @@ type Config struct {
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
 }
+
+const pingTimeout = 10 * time.Second
 
 func NewDB(cfg Config) (*sql.DB, error) {
 	db, err := sql.Open("mysql", cfg.DSN)
@@ -29,7 +32,9 @@ func NewDB(cfg Config) (*sql.DB, error) {
 	if cfg.ConnMaxLifetime > 0 {
 		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	}
-	if err := db.Ping(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("mysql ping: %w", err)
 	}
