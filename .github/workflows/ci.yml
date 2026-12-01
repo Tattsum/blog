@@ -89,6 +89,6 @@ jobs:
         working-directory: frontend
         run: npm run test
 
-      - name: Frontend build
+      - name: Build frontend Worker and test login relay
         working-directory: frontend
-        run: npm run build
+        run: npm run test:worker
