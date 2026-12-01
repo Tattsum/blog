@@ -51,8 +51,8 @@
 | GCP プロジェクト | 利用中 | `kano-blog-prod` |
 | Workload Identity / デプロイ用 SA | 済 | `blog-deploy`、Artifact Registry・Cloud Run デプロイ用 |
 | Artifact Registry | 済 | `blog-repo`（asia-northeast1） |
-| Cloud SQL (MySQL) | Terraform で作成済み | インスタンス `blog-mysql`、DB `blog`。migrate ユーザー（host %）も Terraform で作成。 |
-| Secret Manager | Terraform で作成済み | `DATABASE_DSN`、`ADMIN_API_KEY` |
+| Cloud SQL (MySQL) | Terraform で作成済み | インスタンス `blog-mysql`、DB `blog`。マイグレーション用の `migrate` と、API 用の `blog_api`（ロール `blog_api_dml`、5 テーブルの DML のみ）を Terraform で作成。`blog_api` は 2026-12-01 に本番へ適用（[切り替えの記録](../terraform/README.md#本番環境への適用2026-12-01)）。 |
+| Secret Manager | Terraform で作成済み | `DATABASE_DSN`（`blog_api` の DSN）、`ADMIN_API_KEY`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。旧 `root` の DSN（`DATABASE_DSN` のバージョン 1）は切り戻し用に残している |
 | Cloud Run サービス | **作成済み** | サービス名 **`blog-backend`**（`gcloud run deploy blog-backend ...`）。デプロイ後の **Service URL** は regional 形式（例: `https://blog-backend-1098008862560.asia-northeast1.run.app`）。Terraform では `cloud_run_service_name` 既定を `blog-backend` に合わせ済み。URL は `terraform output cloud_run_url` または `gcloud run services describe blog-backend --format='value(status.url)'` で取得。 |
 | デプロイ用 GitHub Actions | 設定済み | `deploy-api.yml` は毎回マイグレーションを適用してからビルド・push し、Cloud Run のイメージを更新する。接続には `MIGRATION_PASSWORD` または `MIGRATION_DSN` を使う。サービス名は `CLOUD_RUN_SERVICE_NAME`（既定 `blog-backend`）と Terraform の `cloud_run_service_name` を揃える。 |
 | Cloudflare Pages / Workers | **設定・動作確認済み** | ルート `frontend`。Deploy command は `npm run deploy`。**`NEXT_PUBLIC_API_URL`** はリポジトリの **`frontend/.env.production`** と **`frontend/wrangler.jsonc` の `env.production.vars`** で管理（本番は同一オリジンの絶対 URL `https://tattsum.com/api`）。Cloudflare ダッシュボードの「変数とシークレット」には **設定しない**（リポジトリを正とする）。生存確認は **`/health`**（Cloud Run では `/healthz` は予約のため使用不可）。 |
@@ -98,7 +98,7 @@
 | --- | --- |
 | `Makefile` | ビルド・push・terraform・migrate・lint などのエントリポイント。Cloud Run 用は `make docker-api`。 |
 | `terraform/*.tf` | GCP リソース定義（Cloud SQL, Secret Manager, Cloud Run）。`terraform.tfvars` は gitignore。 |
-| `terraform/.terraform-version` | tfenv 用（1.6.6）。 |
+| `terraform/.terraform-version` | tfenv 用（1.17.2）。google プロバイダは `~> 8.0`。 |
 | `.github/workflows/deploy-api.yml` | デプロイ用ワークフロー。マイグレーション → ビルド・push → Cloud Run へ**イメージのみ**デプロイ（Secret・Cloud SQL・env は Terraform 管理）。 |
 | `.github/workflows/ci.yml` | PR/push 時の lint・test・ビルド。 |
 | `backend/cmd/server/main.go` | API エントリポイント。`PORT` は env 未設定時 8080。 |

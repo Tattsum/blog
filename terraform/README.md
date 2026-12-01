@@ -76,6 +76,15 @@ API は `blog_api`、CI のマイグレーションは `migrate` を使います
 8. Terraform による設定変更で作成された新リビジョンにトラフィックが 100% 向き、`/ready` が 200 で公開記事一覧も取得できることを確認します。次に対応する UI を Cloudflare に公開して本番自動公開を再開します。開いたままの管理画面のタブを再読み込みし、再ログインしてください。以前のインスタンス内のセッションは引き継がれません。
 9. ブログ API の DSN と R2 の Secret Manager バージョンは、更新後も旧リビジョンが参照できるように残します。切り戻し期間中は、旧 DB ユーザーのパスワードと権限、旧 R2 トークンと Secret Manager の読取権限も有効に保ちます。DB パスワードを同一ユーザーのもとで更新する場合は、旧パスワードを保持できるローテーションを先に準備します。R2 から別のストレージに切り替える場合は旧リビジョンの読取権限を別途維持してください。旧リビジョン・タグ付き URL・ジョブからの利用と切り戻し期間が終了した時点で、旧バージョンを手動で無効化し、旧資格情報を失効させます。R2 シークレットを再び Terraform 管理に戻す場合は保持したシークレットを import します。
 
+#### 本番環境への適用（2026-12-01）
+
+本番環境には、この切り替えを 2026-12-01 に適用しました。API は `blog_api` で DB に接続し、R2 の認証情報は Secret Manager から読み、Cloud Run は h2c と `/ready` の起動プローブを使います。google プロバイダは 5.x から 8.x に上げ、Terraform は `.terraform-version` の 1.17.2 で実行しました。適用後の `terraform plan` は差分なしです。適用で分かった注意点は次のとおりです。
+
+- Cloud Run が `DATABASE_DSN` を `latest` で参照していると、`blog_api_dsn` の新しいバージョンができた時点で、旧リビジョンの新しいインスタンスもそれを読みます。先に旧リビジョンの参照を今のバージョンに固定し、そのリビジョンを戻し先にしました。Terraform が作ったサービスでは `gcloud run services update --update-secrets` が secret の注記を読めずに失敗したので、固定はコンソールの「再デプロイ」で行いました。
+- Cloud SQL の `activate_all_roles_on_login` は OFF です。手順 6 の `SET DEFAULT ROLE` を実行しないと、`blog_api` のロールの権限は効きません。`/ready` は DB への接続だけを見るので、権限の不足は検知できません。apply の前に `blog_api` 本人でアプリと同じ SQL を試し、ROLLBACK で取り消しました。
+- R2 の認証情報を平文の env から Secret Manager の参照に変える plan では、全文に旧い値が平文で出ることがあります。plan はファイルに保存して画面やログに出さず、`terraform show -json` から変更されるリソースと env の名前だけを取り出して確かめました。
+- `-target` を付けた plan では、古い state の属性（`data.google_project` の `skip_delete`）のせいで `terraform show -json` が失敗することがあります。plan 自体は取れているので、見出しの行で確かめます。
+
 ### 4. 接続先とシークレット
 
 - `terraform output cloud_run_url` で API の接続先を確認できます。フロントは同一オリジンの `/api` を経由します。
