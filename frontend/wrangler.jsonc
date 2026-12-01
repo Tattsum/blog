@@ -7,7 +7,8 @@
     "nodejs_compat",
     "global_fetch_strictly_public"
   ],
-  "workers_dev": true,
+  "workers_dev": false,
+  "preview_urls": false,
   "routes": [
     {
       "pattern": "tattsum.com",
@@ -25,7 +26,8 @@
     }
   ],
   "vars": {
-  "NEXT_PUBLIC_API_URL": "http://localhost:8080"
+    "NEXT_PUBLIC_API_URL": "http://localhost:8080",
+    "API_ORIGIN": "http://localhost:8080"
   },
   "images": {
     "binding": "IMAGES"
@@ -36,7 +38,8 @@
   "env": {
     "production": {
       "vars": {
-        "NEXT_PUBLIC_API_URL": "https://tattsum.com/api"
+        "NEXT_PUBLIC_API_URL": "https://tattsum.com/api",
+        "API_ORIGIN": "https://blog-backend-1098008862560.asia-northeast1.run.app"
       }
     }
   }

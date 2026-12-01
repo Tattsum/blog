@@ -10,7 +10,9 @@ export function Header() {
         <div className="nav-links">
           <Link href="/tags">タグ一覧</Link>
           <Link href="/search">検索</Link>
-          <Link href="/admin">管理</Link>
+          <Link href="/admin" prefetch={false}>
+            管理
+          </Link>
         </div>
         <form action="/search" method="get" className="search-form" role="search">
           <input

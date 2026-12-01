@@ -16,17 +16,17 @@ const baseUrl =
     ? (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080")
     : process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
 
-const baseTransport = () =>
-  createConnectTransport({ baseUrl, fetch: edgeSafeFetch });
-
 function getStoredAiProvider(): string {
   if (typeof window === "undefined") return "";
   return window.sessionStorage.getItem(AI_PROVIDER_STORAGE_KEY) ?? "";
 }
 
-/** ログイン用。認証ヘッダーなしで AuthService.Login を呼ぶ */
+/** ログイン用。Cloudflare Access の JWT を付けてもらうため、/admin 配下の中継を通して AuthService.Login を呼ぶ */
 export function getLoginClient() {
-  return createClient(AuthService, baseTransport());
+  return createClient(
+    AuthService,
+    createConnectTransport({ baseUrl: "/admin/api", fetch: edgeSafeFetch })
+  );
 }
 
 /** Bearer トークンで管理者 API を呼ぶトランスポート */

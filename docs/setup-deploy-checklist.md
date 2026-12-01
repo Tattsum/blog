@@ -739,7 +739,8 @@ Cloudflare Pages は Terraform での管理が難しいため、ここではダ�
 - **ローカル用**: `vars.NEXT_PUBLIC_API_URL` に `http://localhost:8080` を記載。
 - **本番用**: `frontend/.env.production` と `env.production.vars.NEXT_PUBLIC_API_URL` には `https://tattsum.com/api` を指定します。Cloudflare が同一オリジンの `/api` を Cloud Run に転送します。
 - **Cloudflare ダッシュボードの「変数とシークレット」には `NEXT_PUBLIC_API_URL` を設定しない**。設定するとダッシュボードの値が優先され、リポジトリを更新しても反映されない。URL 変更時は `.env.production` と `wrangler.jsonc` の両方を更新し、push して再デプロイする。
-- **ドメイン・ルート**: `workers_dev: true` で `blog.<アカウント>.workers.dev`（例: `blog.kurohari35.workers.dev`）を有効化。`routes` にカスタムドメイン（例: `tattsum.com`）を `custom_domain: true` で記載すると、デプロイ時に Cloudflare が DNS と証明書を整備する。プレビュー URL（`*-blog.xxx.workers.dev`）は Git 連携時のブランチごとのプレビュー用で、ダッシュボード側の挙動に依存する。
+- **ドメイン・ルート**: `workers_dev: false` と `preview_urls: false` で、`blog.<アカウント>.workers.dev` とバージョンごとのプレビュー URL を無効にしている。管理画面を守る Cloudflare Access は `tattsum.com` に掛けているので、別のホスト名で同じ Worker を公開しないためである（[Cloudflare Access による管理画面の保護](cloudflare-access.md)）。`routes` にカスタムドメイン（例: `tattsum.com`）を `custom_domain: true` で記載すると、デプロイ時に Cloudflare が DNS と証明書を整備する。
+- **`API_ORIGIN`**: 管理画面のログインを中継する先（Cloud Run の URL）。`vars` にローカル用、`env.production.vars` に本番用を書く。wrangler の `vars` は環境に引き継がれないので両方に書く。Cloud Run のサービス名やプロジェクトを変えて URL が変わったときは、`terraform output cloud_run_url` の値に合わせて `env.production.vars.API_ORIGIN` を更新し、push して再デプロイする。
 - ローカルで `npm run preview` や `npm run deploy` を実行するときは、このファイルが参照されます（`npx wrangler deploy` 単体では `.open-next` が無いため失敗します）。
 
 #### Cloudflare ダッシュボードの「変数とシークレット」について
@@ -765,7 +766,7 @@ Cloudflare Pages は Terraform での管理が難しいため、ここではダ�
 
 本プロジェクトでは **`frontend/wrangler.jsonc`** でドメイン・ルートを管理しています。
 
-- **workers.dev**: `workers_dev: true` により本番は `blog.<アカウント>.workers.dev`（例: `blog.kurohari35.workers.dev`）で公開される。
+- **workers.dev**: `workers_dev: false` と `preview_urls: false` により、`blog.<アカウント>.workers.dev` とプレビュー URL では公開しない。本番は `tattsum.com` だけで配信する。
 - **カスタムドメイン**: `routes` に `pattern` と `custom_domain: true` を指定（例: `tattsum.com`）。ドメインのゾーンが Cloudflare にあり、`npm run deploy` でデプロイするとルートと証明書が設定される。
 - ドメインを追加・変更する場合は `wrangler.jsonc` の `routes` を編集し、push して再デプロイする。ダッシュボードで手動追加する必要はない。
 

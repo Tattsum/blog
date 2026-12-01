@@ -26,6 +26,11 @@ resource "google_cloud_run_v2_service" "blog_api" {
       ])
       error_message = "R2 を使うにはアカウント ID、アクセスキー ID、秘密鍵、バケット、公開 URL をすべて指定してください。"
     }
+
+    precondition {
+      condition     = local.cloudflare_access_enabled || alltrue([for value in values(local.cloudflare_access) : value == ""])
+      error_message = "Cloudflare Access の access_team_domain と access_aud は、両方指定するか両方空にしてください。"
+    }
   }
 
   template {
@@ -120,6 +125,13 @@ resource "google_cloud_run_v2_service" "blog_api" {
       env {
         name  = "CORS_ALLOWED_ORIGINS"
         value = var.cors_allowed_origins
+      }
+      dynamic "env" {
+        for_each = local.cloudflare_access_enabled ? local.cloudflare_access : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
 
       env {

@@ -1,0 +1,47 @@
+const loginProcedurePath = "/blog.v1.AuthService/Login";
+
+const relayedRequestHeaders = [
+  "content-type",
+  "connect-protocol-version",
+  "connect-timeout-ms",
+  "cf-access-jwt-assertion",
+] as const;
+
+const relayedResponseHeaders = ["content-type"] as const;
+
+function pickHeaders(source: Headers, names: readonly string[]): Headers {
+  const picked = new Headers();
+  for (const name of names) {
+    const value = source.get(name);
+    if (value !== null) picked.set(name, value);
+  }
+  return picked;
+}
+
+export async function relayLogin(
+  request: Request,
+  apiOrigin: string | undefined,
+  fetchUpstream: typeof fetch = fetch
+): Promise<Response> {
+  if (!apiOrigin) {
+    return new Response("API_ORIGIN is not configured", { status: 500 });
+  }
+  let upstream: Response;
+  try {
+    upstream = await fetchUpstream(new URL(loginProcedurePath, apiOrigin), {
+      method: "POST",
+      headers: pickHeaders(request.headers, relayedRequestHeaders),
+      body: await request.arrayBuffer(),
+      redirect: "manual",
+    });
+  } catch {
+    return Response.json(
+      { code: "unavailable", message: "login API is unreachable" },
+      { status: 502 }
+    );
+  }
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: pickHeaders(upstream.headers, relayedResponseHeaders),
+  });
+}

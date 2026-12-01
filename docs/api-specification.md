@@ -265,7 +265,7 @@ ID が空の場合は `CodeInvalidArgument`、管理者認証の失敗は `CodeP
 ### メディアアップロード（POST /upload）
 
 - **概要**: 管理者認証必須の multipart アップロード。画像・動画をストレージに保存し、公開 URL を JSON で返す。サムネイルや本文 Markdown 用の URL 取得に利用する。
-- **認証**: `X-Admin-Key` ヘッダー、または `Authorization: Bearer <session_token>` のいずれか。
+- **認証**: `X-Admin-Key` ヘッダー、または `Authorization: Bearer <session_token>` のいずれか。Cloudflare Access の検証を有効にした環境ではセッショントークンだけが使える。
 - **リクエスト**: `Content-Type: multipart/form-data`。フィールド名 `file` で 1 ファイルを送信。
 - **許可形式**: 画像（JPEG / PNG / GIF / WebP）、動画（MP4 / WebM）。画像は最大 10MB、動画は最大 100MB。
 - **レスポンス**: 成功時 `200`、JSON `{"url": "https://..."}`。失敗時は `4xx` / `5xx` で JSON `{"error": "メッセージ"}`。
@@ -330,6 +330,7 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 #### Login
 
 - **概要**: 管理者としてログインし、セッショントークンを取得する。
+- **Cloudflare Access**: API に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定すると、Access が付ける `Cf-Access-Jwt-Assertion` ヘッダーの検証に通ったリクエストだけを受け付ける。管理画面は `/admin/api/blog.v1.AuthService/Login` を呼び、フロントの Worker がこのヘッダーを付けたまま API へ中継する。詳細は [Cloudflare Access による管理画面の保護](cloudflare-access.md) を参照。
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
@@ -342,6 +343,8 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 
 | Code | 条件 |
 | --- | --- |
+| CodePermissionDenied | Cloudflare Access の検証が有効で、Access の JWT が無いか無効（メールとパスワードは照合しない） |
+| CodeUnavailable | Cloudflare Access の検証が有効で、Access の公開鍵を取得できない（メールとパスワードは照合しない） |
 | CodeInvalidArgument | email / password が空 |
 | CodeUnauthenticated | 認証失敗（メールまたはパスワード誤り） |
 
@@ -474,8 +477,8 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 ### 認証方式
 
 - 読者は認証なしで公開記事の一覧・詳細・検索とタグ一覧を取得できる。
-- 管理用の記事・タグ・AI の RPC とアップロードには、`X-Admin-Key` または `Authorization: Bearer <session_token>` を送る。
-- Login はメールとパスワードを検証し、24 時間有効なトークンを発行する。各 API インスタンスは同じ MySQL のセッションテーブルを参照し、トークンはハッシュで保存する。GetMe は Bearer トークンを要求する。Logout も Bearer トークンで対象セッションを指定する。
+- 管理用の記事・タグ・AI の RPC とアップロードには、`X-Admin-Key` または `Authorization: Bearer <session_token>` を送る。Cloudflare Access の検証を有効にした環境では `X-Admin-Key` は受け付けず、セッショントークンだけが使える。
+- Login はメールとパスワードを検証し、24 時間有効なトークンを発行する。Cloudflare Access の検証を有効にした環境では、Access の JWT が無い Login をメールとパスワードの照合より前に拒否する。各 API インスタンスは同じ MySQL のセッションテーブルを参照し、トークンはハッシュで保存する。GetMe は Bearer トークンを要求する。Logout も Bearer トークンで対象セッションを指定する。
 
 ### エラーハンドリングの共通ルール
 

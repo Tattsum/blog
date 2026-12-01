@@ -14,6 +14,11 @@ region     = "asia-northeast1"
 # 管理 API キー（必須）
 admin_api_key = "your-secure-admin-api-key"
 
+# Cloudflare Access（管理画面のログインに Access の JWT を求める）。両方指定するか両方空にする。
+# 両方指定すると ADMIN_API_KEY は無効になる。手順は docs/cloudflare-access.md を参照。
+# access_team_domain = "https://your-team.cloudflareaccess.com"
+# access_aud         = "your-access-application-aud-tag"
+
 # Cloud Run サービス名（既定 blog-backend。既存 blog-api を Terraform 管理する場合のみ上書き）
 # cloud_run_service_name = "blog-backend"
 
