@@ -98,12 +98,9 @@ Cloud Run の環境変数に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を足しま�
 
 #### Terraform の state が本番と一致しているかを先に確かめる
 
-2026-12-01 の時点では一致していません。手元の `terraform/terraform.tfstate` には、次のリソースがありません。
+2026-12-01 に Access を有効にした時点では、一致していませんでした。手元の `terraform/terraform.tfstate` には、API 専用の DB ユーザー（`google_sql_user.blog_api`）とその DSN、R2 の Secret Manager がありませんでした。`terraform/README.md` の「3. Cloud SQL の準備と既存環境の切り替え」が、本番に未適用だったためです。この状態で `terraform apply` すると、Access の 2 つの値と一緒に DB ユーザーの切り替えまで走り、DB 側の権限を用意していなければ API が止まります。そのため、このときは下の gcloud の手順を使いました。
 
-- API 専用の DB ユーザー（`google_sql_user.blog_api`）と、その DSN（`google_secret_manager_secret_version.blog_api_dsn`）
-- R2 の Secret Manager（`google_secret_manager_secret.r2` など）
-
-`terraform/README.md` の「3. Cloud SQL の準備と既存環境の切り替え」が、本番にまだ適用されていないためです。この状態で `terraform apply` すると、Access の 2 つの値と一緒に DB ユーザーの切り替えまで走ります。DB 側の権限を先に用意していなければ、API が DB に接続できず止まります。
+同じ日のうちに、その切り替えも本番に適用しました。いまは state と本番が一致しているので、手順 3 をやり直すときは Terraform で入れられます。
 
 state にあるリソースは、値を出さずに次のように一覧できます。
 
