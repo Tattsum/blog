@@ -55,7 +55,7 @@ func (s *TagServer) ListTags(ctx context.Context, req *connect.Request[blogv1.Li
 	}
 	return connect.NewResponse(&blogv1.ListTagsResponse{
 		Tags:       tags,
-		TotalCount: int32(total),
+		TotalCount: totalCountToProto(total),
 	}), nil
 }
 

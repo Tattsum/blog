@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"math"
 	"time"
 
 	"github.com/Tattsum/blog/backend/internal/domain/post"
@@ -10,6 +11,16 @@ import (
 
 func timeToRFC3339(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
+}
+
+func totalCountToProto(total int64) int32 {
+	if total < 0 {
+		return 0
+	}
+	if total > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(total)
 }
 
 func postStatusToProto(s post.Status) blogv1.Post_Status {

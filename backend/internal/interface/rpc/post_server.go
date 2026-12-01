@@ -75,7 +75,7 @@ func (s *PostServer) ListPosts(ctx context.Context, req *connect.Request[blogv1.
 	}
 	return connect.NewResponse(&blogv1.ListPostsResponse{
 		Posts:      posts,
-		TotalCount: int32(total),
+		TotalCount: totalCountToProto(total),
 	}), nil
 }
 
@@ -295,7 +295,7 @@ func (s *PostServer) SearchPosts(ctx context.Context, req *connect.Request[blogv
 	}
 	return connect.NewResponse(&blogv1.SearchPostsResponse{
 		Posts:      posts,
-		TotalCount: int32(total),
+		TotalCount: totalCountToProto(total),
 	}), nil
 }
 
