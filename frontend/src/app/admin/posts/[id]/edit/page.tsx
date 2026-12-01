@@ -47,6 +47,7 @@ function EditPostForm({ id }: { id: string }) {
   const [uploadThumbError, setUploadThumbError] = useState("");
   const thumbInputRef = useRef<HTMLInputElement>(null);
   const { bodyInputRef, handleBodyUpload, uploadingBody } = useBodyUpload(admin, setBodyMarkdown, setError);
+  const bodyUploadDisabled = uploadingBody || submitting;
 
   const client = admin?.postClient;
   const aiClient = admin?.aiClient;
@@ -288,10 +289,13 @@ function EditPostForm({ id }: { id: string }) {
               accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm"
               style={{ display: "none" }}
               id="body-image-upload-edit"
-              disabled={uploadingBody || submitting}
+              disabled={bodyUploadDisabled}
               onChange={handleBodyUpload}
             />
-            <label htmlFor="body-image-upload-edit" className="admin-label-btn">
+            <label
+              htmlFor="body-image-upload-edit"
+              className={bodyUploadDisabled ? "admin-label-btn disabled" : "admin-label-btn"}
+            >
               {uploadingBody ? "アップロード中…" : "画像・動画をアップロードして挿入"}
             </label>
           </div>
