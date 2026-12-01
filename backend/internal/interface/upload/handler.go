@@ -3,6 +3,7 @@ package upload
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -93,17 +94,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(struct {
-		URL string `json:"url"`
-	}{URL: publicURL})
+	writeJSON(w, uploadResponse{URL: publicURL})
+}
+
+type uploadResponse struct {
+	URL string `json:"url"`
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
 }
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(struct {
-		Error string `json:"error"`
-	}{Error: msg})
+	writeJSON(w, errorResponse{Error: msg})
+}
+
+// ヘッダー送出後の書き込み失敗はクライアントへ返せないため、ログに残すだけにする。
+func writeJSON(w http.ResponseWriter, body any) {
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Warn("upload response write failed", "err", err)
+	}
 }
 
 func extFromFilename(filename string) string {
