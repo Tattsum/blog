@@ -45,7 +45,7 @@ service PostService {
 }
 ```
 
-（リクエスト/レスポンスメッセージ定義は [proto/blog/v1/post.proto](proto/blog/v1/post.proto) を参照。）
+リクエストとレスポンスの定義は [post.proto](../proto/blog/v1/post.proto) を参照。
 
 ---
 
@@ -55,13 +55,15 @@ service PostService {
 
 #### ListPosts
 
-- **概要**: 記事一覧をページングで取得する。未認証の場合は `status=published` のみ。管理者は `draft` や未指定（全件）を指定可能。
+記事一覧を更新日時の降順で返す。同じ日時の記事は ID の降順。公開記事と管理用の下書きは別々に取得する。
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
 | リクエスト | page | int32 | 任意 | 1 始まりのページ番号。省略時は 1 |
 | リクエスト | page_size | int32 | 任意 | 1 ページあたり件数。省略時 20、最大 100 |
-| リクエスト | status | string | 任意 | `"published"` / `"draft"` / `""`（管理者のみ全件） |
+| リクエスト | status | string | 任意 | `"draft"` は管理者の下書き。空、`"published"`、その他の値は公開記事 |
+| リクエスト | tag_id | string | 任意 | 指定したタグを持つ記事に絞る |
+| リクエスト | omit_body | bool | 任意 | true で本文を省略。既定は false |
 | レスポンス | posts | Post[] | 必須 | 記事の配列 |
 | レスポンス | total_count | int32 | 必須 | 条件に一致する総件数 |
 
@@ -69,8 +71,7 @@ service PostService {
 
 | Code | 条件 |
 | --- | --- |
-| CodeInvalidArgument | page &lt; 1 または page_size が 0 / 100 超 |
-| CodePermissionDenied | 管理者以外が status に draft または空を指定 |
+| CodePermissionDenied | 管理者の認証情報を提示せずに `draft` を指定した |
 
 #### ListPosts — リクエスト例（JSON）
 
@@ -120,7 +121,8 @@ service PostService {
 | Code | 条件 |
 | --- | --- |
 | CodeInvalidArgument | id が空 |
-| CodeNotFound | 該当記事がない、または下書きで権限なし |
+| CodeNotFound | 指定した ID または slug の記事が存在しない |
+| CodePermissionDenied | 下書きの取得に必要な管理者認証がない |
 
 #### GetPost — リクエスト例（JSON）
 
@@ -159,7 +161,7 @@ service PostService {
 | --- | --- | --- | --- | --- |
 | リクエスト | title | string | 必須 | タイトル |
 | リクエスト | slug | string | 任意 | URL 用スラグ。省略時は title から生成。日本語（漢字/ひらがな/カタカナ）が含まれる場合は、選択中の AI プロバイダで英語スラグ化を試み、失敗または利用不可時は unidecode ベースの Slugify にフォールバックして正規化 |
-| リクエスト | body_markdown | string | 必須 | 本文（Markdown） |
+| リクエスト | body_markdown | string | 任意 | 本文（Markdown）。空文字または省略で空の下書きを作成。最大 10 万文字 |
 | リクエスト | summary | string | 任意 | 要約 |
 | リクエスト | tag_ids | string[] | 任意 | タグ ID の配列 |
 | リクエスト | thumbnail_url | string | 任意 | サムネイル画像の URL（http/https、最大 1024 文字） |
@@ -167,7 +169,7 @@ service PostService {
 
 #### CreatePost — エラーコード
 
-#### CreatePost — リクエスト例（JSON）
+入力エラーは `CodeInvalidArgument`、記事スラグ重複は `CodeAlreadyExists`、管理者認証の失敗は `CodePermissionDenied` を返す。タイトルは前後の空白を除いて 1〜120 文字、要約は最大 300 文字。タグは存在する ID を重複なく最大 50 件指定できる。記事とタグの関連は同時に保存する。
 
 ---
 
@@ -180,13 +182,17 @@ service PostService {
 | リクエスト | id | string | 必須 | 記事 ID |
 | リクエスト | title | string | 任意 | タイトル |
 | リクエスト | slug | string | 任意 | スラグ |
-| リクエスト | body_markdown | string | 任意 | 本文 |
+| リクエスト | body_markdown | string | 任意 | 省略すると既存の本文を保持。空文字を指定すると本文を消去 |
 | リクエスト | summary | string | 任意 | 要約 |
-| リクエスト | tag_ids | string[] | 任意 | タグ ID 配列 |
+| リクエスト | tag_ids | string[] | 任意 | 1 件以上指定すると全タグを置き換える |
+| リクエスト | replace_tag_ids | bool | 任意 | true で空配列も置換対象とし、すべてのタグを解除できる。false で空配列・省略の場合は既存タグを保持 |
+| リクエスト | expected_updated_at | string | 任意 | 編集を開始した時点の `post.updated_at`。レスポンスの値を小数秒も含めて送る |
 | リクエスト | thumbnail_url | string | 任意 | サムネイル画像の URL（http/https、最大 1024 文字） |
 | レスポンス | post | Post | 必須 | 更新後の記事 |
 
 #### UpdatePost — エラーコード
+
+存在しない記事は `CodeNotFound`、取得後に記事が変わっていて `expected_updated_at` が現在値と一致しない場合は `CodeAborted`。競合時は記事とタグを変更しない。この値を省略したクライアントには世代照合を適用しない。日時の形式不正は `CodeInvalidArgument`。タイトル、本文、スラグ、タグの制約は CreatePost と同じ。
 
 ---
 
@@ -201,11 +207,16 @@ service PostService {
 
 #### DeletePost — エラーコード
 
-- **概要**: 全文検索で記事一覧を取得。未認証の場合は公開記事のみ対象。
+ID が空の場合は `CodeInvalidArgument`、管理者認証の失敗は `CodePermissionDenied`。存在しない ID の削除は成功する。
+
+#### SearchPosts
+
+タイトル、本文、要約を検索し、一致する公開記事を更新日時の降順で返す。
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
 | リクエスト | query | string | 必須 | 検索クエリ |
+| リクエスト | omit_body | bool | 任意 | true でレスポンスの本文を省略。本文も検索対象に含む |
 | リクエスト | page | int32 | 任意 | ページ番号（1 始まり） |
 | リクエスト | page_size | int32 | 任意 | 1 ページあたり件数 |
 | レスポンス | posts | Post[] | 必須 | 記事配列 |
@@ -215,7 +226,7 @@ service PostService {
 
 | Code | 条件 |
 | --- | --- |
-| CodeInvalidArgument | query が空、または page / page_size が不正 |
+| CodeInvalidArgument | query が空、または空白だけ |
 
 #### SearchPosts — リクエスト例（JSON）
 
@@ -237,14 +248,17 @@ service PostService {
 | --- | --- | --- | --- | --- |
 | リクエスト | id | string | 必須 | 記事 ID |
 | リクエスト | unpublish | bool | 任意 | true で下書きに戻す。省略時は公開 |
+| リクエスト | expected_updated_at | string | 任意 | 公開状態を変更する前に取得した `post.updated_at`。UpdatePost と同じ世代照合に使用 |
 | レスポンス | post | Post | 必須 | 更新後の記事 |
 
 #### PublishPost — エラーコード
 
 | Code | 条件 |
 | --- | --- |
-| CodeUnauthenticated | 未認証 |
+| CodePermissionDenied | 管理者認証に失敗 |
 | CodeNotFound | 記事が存在しない |
+| CodeInvalidArgument | id が空、または日時の形式が不正 |
+| CodeAborted | 指定した更新日時と現在の記事が一致しない |
 
 ---
 
@@ -268,6 +282,7 @@ service PostService {
 | --- | --- | --- | --- | --- |
 | リクエスト | page | int32 | 任意 | ページ番号 |
 | リクエスト | page_size | int32 | 任意 | 件数 |
+| リクエスト | slug | string | 任意 | 指定したスラグで 1 件を検索。該当する場合は総件数 1、タグ本体は最初のページに返す |
 | レスポンス | tags | Tag[] | 必須 | タグ配列 |
 | レスポンス | total_count | int32 | 必須 | 総件数 |
 
@@ -275,7 +290,7 @@ service PostService {
 
 #### ListTags — エラーコード
 
-CodeInvalidArgument（page / page_size が不正）
+ページ番号とページサイズは共通のページング規則で補正する。スラグに該当するタグがない場合は、空の一覧と総件数 0 を返す。
 
 ---
 
@@ -286,12 +301,12 @@ CodeInvalidArgument（page / page_size が不正）
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
 | リクエスト | name | string | 必須 | 表示名 |
-| リクエスト | slug | string | 任意 | スラグ。省略時は name から生成（unidecode ベースの Slugify で正規化） |
+| リクエスト | slug | string | 任意 | 指定時は前後の空白を取り除いて保存。空なら name から生成 |
 | レスポンス | tag | Tag | 必須 | 作成されたタグ |
 
 #### CreateTag — エラーコード
 
-CodeUnauthenticated, CodeInvalidArgument, CodeAlreadyExists（同一 slug）
+名前が空、またはスラグを生成できないときは `CodeInvalidArgument`。管理者認証の失敗は `CodePermissionDenied`。同一スラグの登録は DB の一意制約により失敗し、`CodeInternal` を返す。
 
 ---
 
@@ -306,11 +321,13 @@ CodeUnauthenticated, CodeInvalidArgument, CodeAlreadyExists（同一 slug）
 
 #### DeleteTag — エラーコード
 
-CodeUnauthenticated, CodeNotFound
+ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermissionDenied`。対象が存在しない場合も空の成功レスポンスを返す。
 
 ---
 
 ### AuthService
+
+#### Login
 
 - **概要**: 管理者としてログインし、セッショントークンを取得する。
 
@@ -350,11 +367,11 @@ CodeUnauthenticated, CodeNotFound
 
 #### Logout
 
-- **概要**: 現在のセッションを無効化。認証必須。
+`Authorization: Bearer <session_token>` で渡したセッションを無効化する。トークンの省略、期限切れ、再度のログアウトはいずれも成功する。
 
 **リクエスト / レスポンス**: ともに空メッセージ。
 
-#### Logout — エラーコード: CodeUnauthenticated（未認証）
+ストアでの削除に失敗した場合は `CodeInternal` を返す。
 
 ---
 
@@ -374,24 +391,21 @@ CodeUnauthenticated, CodeNotFound
 
 ### AIService
 
+各メソッドは管理者認証を要求する。認証情報がない場合や無効な場合は `CodePermissionDenied`。指定した AI プロバイダが利用できない場合と、Vertex AI のモデル利用権限がない場合は `CodeFailedPrecondition`。その他のモデル呼び出しエラーは、内部の詳細を含めず `CodeInternal` を返す。
+
 #### Summarize
 
-- **概要**: 指定テキストの要約を Vertex AI (Gemini) で生成。管理者認証必須。
+設定されたプロバイダで本文を要約する。プロバイダを明示せず、サーバーで AI が未設定の場合は、本文の先頭から文を抽出する。
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
-| リクエスト | text | string | 必須 | 要約対象の本文 |
-| リクエスト | max_sentences | int32 | 任意 | 要約文の最大文数。省略時 3 |
+| リクエスト | text | string | 任意 | 前後の空白を除いて最大 10 万 Unicode 文字。空なら要約も空 |
+| リクエスト | max_sentences | int32 | 任意 | 要約の目安となる文数。1〜10 の範囲外と省略時は 3 |
 | レスポンス | summary | string | 必須 | 要約文 |
 
 #### Summarize — エラーコード
 
-| Code | 条件 |
-| --- | --- |
-| CodeUnauthenticated | 未認証 |
-| CodeInvalidArgument | text が空、または max_sentences が不正 |
-| CodeResourceExhausted | Vertex AI のレート制限超過 |
-| CodeUnavailable | Vertex AI 一時不可 |
+本文が上限を超えると `CodeInvalidArgument` を返す。
 
 #### Summarize — リクエスト例（JSON）
 
@@ -410,11 +424,13 @@ CodeUnauthenticated, CodeNotFound
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
-| リクエスト | prompt | string | 必須 | ユーザーの指示（例: 「結論を強くして」） |
-| リクエスト | current_body | string | 必須 | 現在の本文 |
+| リクエスト | prompt | string | 任意 | ユーザーの指示（例: 「結論を強くして」）。前後の空白を取り除く |
+| リクエスト | current_body | string | 任意 | 現在の本文 |
 | レスポンス | suggested_body | string | 必須 | AI が提案する本文 |
 
-#### DraftSupport — エラーコード: CodeUnauthenticated, CodeInvalidArgument, CodeResourceExhausted, CodeUnavailable
+#### DraftSupport — 入力とエラーコード
+
+指示と本文の合計が 10 万 Unicode 文字を超えると `CodeInvalidArgument` を返す。両方とも空の場合は導入段落を提案する。プロバイダを明示せず、サーバーで AI が未設定の場合は、入力を使って下書きのひな型を返す。
 
 #### DraftSupport — リクエスト例（JSON）
 
@@ -433,18 +449,15 @@ CodeUnauthenticated, CodeNotFound
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |
-| リクエスト | text | string | 必須 | 校正対象テキスト（空不可。長さ上限はサーバーで Unicode ルーン数により約 10 万まで。絵文字や日本語も 1 ルーンとして数える） |
+| リクエスト | text | string | 必須 | 前後の空白を除いて 1〜10 万 Unicode 文字 |
 | レスポンス | report | string | 必須 | 指摘内容のレポート（プレーンテキスト） |
 
 #### Proofread — エラーコード
 
 | Code | 条件 |
 | --- | --- |
-| CodeUnauthenticated / CodePermissionDenied | 未認証または管理者キー・セッション不正 |
-| CodeInvalidArgument | text が空、または長すぎる（上限超過時はメッセージに最大ルーン数が含まれる） |
-| CodeFailedPrecondition | AI（Vertex 等）未設定、または指定した AI プロバイダが利用不可 |
-| CodeResourceExhausted | Vertex AI のレート制限超過 |
-| CodeUnavailable | Vertex AI 一時不可 |
+| CodeInvalidArgument | text が空、または文字数の上限を超える |
+| CodeFailedPrecondition | 校正に必要な AI プロバイダが未設定 |
 
 #### Proofread — リクエスト例（JSON）
 
@@ -460,10 +473,9 @@ CodeUnauthenticated, CodeNotFound
 
 ### 認証方式
 
-- **読者向け API**（ListPosts, GetPost, SearchPosts, ListTags）: 認証不要。公開記事・タグのみ取得可能。
-- **管理者向け API**（記事の Create/Update/Delete/Publish、タグの Create/Delete、AuthService, AIService）: セッション認証を前提とする。
-  - Login で取得した `session_token` を Cookie または `Authorization` ヘッダー（例: `Bearer <token>`）で送信する。
-  - 実装では OIDC 連携またはサーバー側セッション（HTTP-only Cookie）のいずれかを想定。
+- 読者は認証なしで公開記事の一覧・詳細・検索とタグ一覧を取得できる。
+- 管理用の記事・タグ・AI の RPC とアップロードには、`X-Admin-Key` または `Authorization: Bearer <session_token>` を送る。
+- Login はメールとパスワードを検証し、24 時間有効なトークンを発行する。各 API インスタンスは同じ MySQL のセッションテーブルを参照し、トークンはハッシュで保存する。GetMe は Bearer トークンを要求する。Logout も Bearer トークンで対象セッションを指定する。
 
 ### エラーハンドリングの共通ルール
 
@@ -475,7 +487,7 @@ CodeUnauthenticated, CodeNotFound
 ### 注意事項・制約
 
 - **HTTP/JSON 互換**: Connect の HTTP/JSON モードを前提とする。フィールド名は JSON では camelCase（例: `tagIds`, `totalCount`）となる。
-- **ページング**: `page` は 1 始まり。`page_size` の最大値は 100。指定しない場合はサービス側のデフォルト（例: 20）を用いる。
+- **ページング**: `page` は 1 始まりで、1 未満は 1 に補正する。`page_size` は 1〜100 を受け付け、省略時と範囲外の値には 20 を使う。
 - **日時**: すべて RFC3339 文字列（例: `2025-03-01T00:00:00Z`）。
-- **AI 利用**: Summarize / DraftSupport / Proofread は Vertex AI 等を利用するため、レート制限・入力長制限・利用料に注意する。入力テキストはサニタイズし、出力は必要に応じて検証すること。
-- **slug**: 記事・タグの slug は URL パスに用いるため、重複不可・形式制約（英数字とハイフン等）をサーバーで検証すること。
+- **文字数**: AI の上限は Unicode コードポイント数で数える。結合文字や複数のコードポイントからなる絵文字は複数文字になる。
+- **slug**: 記事スラグは最大 80 文字。半角英小文字・数字のまとまりをハイフンまたはアンダースコアでつなぐ。タグスラグは指定した文字列の前後の空白を取り除き、空なら名前から生成する。記事とタグはそれぞれのテーブルでスラグに一意制約を持つ。
