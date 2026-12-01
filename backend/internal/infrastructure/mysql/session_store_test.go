@@ -40,9 +40,9 @@ func TestSessionAcrossInstances(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	first := rpc.NewAuthServer(mysql.NewUserRepository(db), mysql.NewSessionStore(db), time.Hour)
+	first := rpc.NewAuthServer(mysql.NewUserRepository(db), mysql.NewSessionStore(db), time.Hour, nil)
 	secondStore := mysql.NewSessionStore(db)
-	second := rpc.NewAuthServer(mysql.NewUserRepository(db), secondStore, time.Hour)
+	second := rpc.NewAuthServer(mysql.NewUserRepository(db), secondStore, time.Hour, nil)
 	login, err := first.Login(ctx, connect.NewRequest(&blogv1.LoginRequest{Email: email, Password: "test-password"}))
 	if err != nil {
 		t.Fatal(err)

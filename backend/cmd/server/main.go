@@ -14,6 +14,7 @@ import (
 	connectcors "connectrpc.com/cors"
 	appai "github.com/Tattsum/blog/backend/internal/application/ai"
 	uploadapp "github.com/Tattsum/blog/backend/internal/application/upload"
+	"github.com/Tattsum/blog/backend/internal/infrastructure/cfaccess"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/media"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/mysql"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/vertexai"
@@ -76,7 +77,18 @@ func run() int {
 		tagRepo := mysql.NewTagRepository(db)
 		userRepo := mysql.NewUserRepository(db)
 		sessionStore := mysql.NewSessionStore(db)
-		adminKey := os.Getenv("ADMIN_API_KEY")
+		access, err := cfaccess.NewFromEnv()
+		if err != nil {
+			slog.Error("cloudflare access configuration", "err", err)
+			return 1
+		}
+		loginAccess, adminKey := adminAuth(access, os.Getenv("ADMIN_API_KEY"))
+		switch {
+		case access != nil:
+			slog.Info("cloudflare access required for admin login; ADMIN_API_KEY is ignored")
+		case os.Getenv("K_SERVICE") != "":
+			slog.Warn("cloudflare access verification disabled; set ACCESS_TEAM_DOMAIN and ACCESS_AUD")
+		}
 
 		var geminiGen appai.TextGenerator
 		var claudeGen appai.TextGenerator
@@ -103,7 +115,7 @@ func run() int {
 		postPath, postHandler := blogv1connect.NewPostServiceHandler(rpc.NewPostServer(postRepo, adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
 		tagPath, tagHandler := blogv1connect.NewTagServiceHandler(rpc.NewTagServer(tagRepo, adminKey, sessionStore), rpcReadLimit)
 		aiPath, aiHandler := blogv1connect.NewAIServiceHandler(rpc.NewAIServer(adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
-		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour), rpcReadLimit)
+		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour, loginAccess), rpcReadLimit)
 
 		mux.Handle(postPath, postHandler)
 		mux.Handle(tagPath, tagHandler)
@@ -227,6 +239,14 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		Handler:           requestLog(corsHandler),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+}
+
+func adminAuth(access *cfaccess.Verifier, adminKey string) (loginAccess rpc.AccessVerifier, effectiveAdminKey string) {
+	if access == nil {
+		// access をそのまま返すと、nil ポインタを持つ非 nil のインターフェースになり、Login が検証を試みて落ちる。
+		return nil, adminKey
+	}
+	return access, ""
 }
 
 func envOrDefault(key, def string) string {

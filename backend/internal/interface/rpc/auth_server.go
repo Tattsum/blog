@@ -3,6 +3,8 @@ package rpc
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -18,18 +20,30 @@ var (
 	errInvalidCredentials      = errors.New("invalid email or password")
 	errMissingSession          = errors.New("missing or invalid Authorization header")
 	errInvalidOrExpiredSession = errors.New("session invalid or expired")
+	errAccessRequired          = errors.New("sign in through Cloudflare Access before logging in")
+	errAccessUnavailable       = errors.New("cannot verify Cloudflare Access right now")
 )
 
 const defaultSessionDur = 24 * time.Hour
+
+type AccessVerifier interface {
+	Verify(ctx context.Context, header http.Header) error
+}
+
+type unavailableError interface {
+	error
+	Unavailable() bool
+}
 
 type AuthServer struct {
 	blogv1connect.UnimplementedAuthServiceHandler
 	userRepo        repository.UserRepository
 	sessionStore    SessionStore
 	sessionDuration time.Duration
+	loginAccess     AccessVerifier
 }
 
-func NewAuthServer(userRepo repository.UserRepository, sessionStore SessionStore, sessionDuration time.Duration) *AuthServer {
+func NewAuthServer(userRepo repository.UserRepository, sessionStore SessionStore, sessionDuration time.Duration, loginAccess AccessVerifier) *AuthServer {
 	if sessionDuration <= 0 {
 		sessionDuration = defaultSessionDur
 	}
@@ -37,10 +51,21 @@ func NewAuthServer(userRepo repository.UserRepository, sessionStore SessionStore
 		userRepo:        userRepo,
 		sessionStore:    sessionStore,
 		sessionDuration: sessionDuration,
+		loginAccess:     loginAccess,
 	}
 }
 
 func (s *AuthServer) Login(ctx context.Context, req *connect.Request[blogv1.LoginRequest]) (*connect.Response[blogv1.LoginResponse], error) {
+	if s.loginAccess != nil {
+		if err := s.loginAccess.Verify(ctx, req.Header()); err != nil {
+			if unavailable, ok := errors.AsType[unavailableError](err); ok && unavailable.Unavailable() {
+				slog.ErrorContext(ctx, "cloudflare access keys unavailable", "err", err)
+				return nil, connect.NewError(connect.CodeUnavailable, errAccessUnavailable)
+			}
+			slog.WarnContext(ctx, "login rejected without Cloudflare Access", "err", err)
+			return nil, connect.NewError(connect.CodePermissionDenied, errAccessRequired)
+		}
+	}
 	email := strings.TrimSpace(req.Msg.GetEmail())
 	password := req.Msg.GetPassword()
 	if email == "" || password == "" {
