@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -14,22 +17,28 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	dsn := os.Getenv("DATABASE_DSN")
 	email := strings.TrimSpace(os.Getenv("SEED_ADMIN_EMAIL"))
 	password := os.Getenv("SEED_ADMIN_PASSWORD")
 	displayName := strings.TrimSpace(os.Getenv("SEED_ADMIN_DISPLAY_NAME"))
 
 	if dsn == "" {
-		log.Fatal("DATABASE_DSN is required")
+		return errors.New("DATABASE_DSN is required")
 	}
 	if email == "" {
-		log.Fatal("SEED_ADMIN_EMAIL is required")
+		return errors.New("SEED_ADMIN_EMAIL is required")
 	}
 	if password == "" {
-		log.Fatal("SEED_ADMIN_PASSWORD is required")
+		return errors.New("SEED_ADMIN_PASSWORD is required")
 	}
 	if len(password) < 8 {
-		log.Fatal("SEED_ADMIN_PASSWORD must be at least 8 characters")
+		return errors.New("SEED_ADMIN_PASSWORD must be at least 8 characters")
 	}
 
 	db, err := mysql.NewDB(mysql.Config{
@@ -39,7 +48,7 @@ func main() {
 		ConnMaxLifetime: time.Minute,
 	})
 	if err != nil {
-		log.Fatalf("database: %v", err)
+		return fmt.Errorf("database: %w", err)
 	}
 	defer func() {
 		if err := db.Close(); err != nil {
@@ -51,16 +60,16 @@ func main() {
 	var existingID string
 	err = db.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, email).Scan(&existingID)
 	if err == nil {
-		log.Printf("user already exists: %s (id=%s)", email, existingID)
-		return
+		slog.Info("user already exists", "email", email, "id", existingID)
+		return nil
 	}
-	if err != sql.ErrNoRows {
-		log.Fatalf("check user: %v", err)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check user: %w", err)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		log.Fatalf("bcrypt: %v", err)
+		return fmt.Errorf("bcrypt: %w", err)
 	}
 
 	id := uuid.New().String()
@@ -69,7 +78,8 @@ func main() {
 		id, email, displayName, hash,
 	)
 	if err != nil {
-		log.Fatalf("insert user: %v", err)
+		return fmt.Errorf("insert user: %w", err)
 	}
-	log.Printf("created admin user: %s (id=%s)", email, id)
+	slog.Info("created admin user", "email", email, "id", id)
+	return nil
 }

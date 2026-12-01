@@ -28,6 +28,10 @@ const rpcReadMaxBytes = 1 << 20
 var rpcReadLimit = connect.WithReadMaxBytes(rpcReadMaxBytes)
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	initLogging()
 
 	addr := ":" + envOrDefault("PORT", "8080")
@@ -60,7 +64,7 @@ func main() {
 		})
 		if err != nil {
 			slog.Error("database", "err", err)
-			os.Exit(1)
+			return 1
 		}
 		defer func() {
 			if err := db.Close(); err != nil {
@@ -114,13 +118,13 @@ func main() {
 			bucket := strings.TrimSpace(os.Getenv("GCS_MEDIA_BUCKET"))
 			if bucket == "" {
 				slog.Error("media storage initialization failed", "storage", "gcs", "missing_env", "GCS_MEDIA_BUCKET")
-				os.Exit(1)
+				return 1
 			}
 			publicBaseURL := strings.TrimSpace(os.Getenv("GCS_PUBLIC_BASE_URL"))
 			gcs, err := media.NewGCSStorage(ctxBg, bucket, publicBaseURL)
 			if err != nil {
 				slog.Error("media storage initialization failed", "storage", "gcs", "bucket", bucket, "err", err)
-				os.Exit(1)
+				return 1
 			}
 			defer func() { _ = gcs.Close() }()
 			mediaStorage = gcs
@@ -145,33 +149,33 @@ func main() {
 			}
 			if len(missingEnv) > 0 {
 				slog.Error("media storage initialization failed", "storage", "r2", "missing_env", missingEnv)
-				os.Exit(1)
+				return 1
 			}
 			r2, err := media.NewR2Storage(ctxBg, accountID, accessKeyID, secretAccessKey, bucket, publicBaseURL)
 			if err != nil {
 				slog.Error("media storage initialization failed", "storage", "r2", "bucket", bucket, "err", err)
-				os.Exit(1)
+				return 1
 			}
 			mediaStorage = r2
 			slog.Info("media storage", "provider", "r2", "bucket", bucket)
 		case "", "local":
 			if os.Getenv("K_SERVICE") != "" {
 				slog.Error("Cloud Run requires MEDIA_STORAGE=gcs or r2")
-				os.Exit(1)
+				return 1
 			}
 			uploadDir := envOrDefault("UPLOAD_DIR", "uploads")
 			baseURL := os.Getenv("BASE_URL")
 			local, err := media.NewLocalStorage(uploadDir, baseURL)
 			if err != nil {
 				slog.Error("media storage initialization failed", "storage", "local", "dir", uploadDir, "err", err)
-				os.Exit(1)
+				return 1
 			}
 			mediaStorage = local
 			mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(local.Dir()))))
 			slog.Info("media storage", "provider", "local", "dir", uploadDir)
 		default:
 			slog.Error("unknown MEDIA_STORAGE", "value", mediaStorageKind)
-			os.Exit(1)
+			return 1
 		}
 		mux.Handle("/upload", uploadhandler.NewHandler(mediaStorage, adminKey, sessionStore))
 		ready = true
@@ -197,6 +201,7 @@ func main() {
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("graceful shutdown failed", "err", err)
 	}
+	return 0
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
