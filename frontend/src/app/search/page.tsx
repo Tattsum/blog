@@ -2,17 +2,22 @@ import Link from "next/link";
 import { postClient } from "@/lib/api";
 import type { Post } from "@/gen/blog/v1/post_pb";
 import { Header } from "@/components/Header";
+import { Pagination } from "@/components/Pagination";
+import { firstValue, pageNumber, type ListSearchParams } from "@/lib/pagination";
+
+const pageSize = 20;
 
 export const metadata = {
   title: "検索 | ブログ",
   description: "記事の全文検索",
 };
 
-type Props = { searchParams: Promise<{ q?: string }> };
+type Props = { searchParams: ListSearchParams };
 
 export default async function SearchPage({ searchParams }: Props) {
   const params = await searchParams;
-  const query = params.q?.trim() ?? "";
+  const query = firstValue(params.q).trim();
+  const page = pageNumber(params.page);
   let posts: Post[] = [];
   let totalCount = 0;
   let error: string | null = null;
@@ -21,14 +26,14 @@ export default async function SearchPage({ searchParams }: Props) {
     try {
       const res = await postClient.searchPosts({
         query,
-        page: 1,
-        pageSize: 20,
+        page,
+        pageSize,
+        omitBody: true,
       });
       posts = res.posts ?? [];
       totalCount = res.totalCount ?? 0;
-    } catch (e) {
-      error =
-        e instanceof Error ? e.message : "検索に失敗しました。";
+    } catch {
+      error = "検索に失敗しました。";
     }
   }
 
@@ -134,12 +139,11 @@ export default async function SearchPage({ searchParams }: Props) {
               </li>
             ))}
           </ul>
-          {totalCount > 20 && (
-            <p style={{ marginTop: 16, fontSize: "0.875rem", color: "var(--muted)" }}>
-              全 {totalCount} 件（1 ページ目を表示中）
-            </p>
-          )}
         </section>
+      )}
+
+      {query.length > 0 && !error && (
+        <Pagination pathname="/search" query={{ q: query }} page={page} pageSize={pageSize} totalCount={totalCount} />
       )}
 
       <p style={{ marginTop: 24 }}>

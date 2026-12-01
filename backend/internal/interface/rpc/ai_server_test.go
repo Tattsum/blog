@@ -14,7 +14,6 @@ import (
 )
 
 func TestAIServer_Proofread(t *testing.T) {
-	longText := strings.Repeat("あ", 100_001)
 	okGen := &fakeTextGenerator{out: "  特に問題は見つかりませんでした  "}
 
 	tests := []struct {
@@ -46,14 +45,6 @@ func TestAIServer_Proofread(t *testing.T) {
 			adminKey: "k",
 			header:   func(h http.Header) { h.Set("X-Admin-Key", "k") },
 			text:     "  ",
-			gen:      okGen,
-			wantCode: connect.CodeInvalidArgument,
-		},
-		{
-			name:     "text_too_long",
-			adminKey: "k",
-			header:   func(h http.Header) { h.Set("X-Admin-Key", "k") },
-			text:     longText,
 			gen:      okGen,
 			wantCode: connect.CodeInvalidArgument,
 		},
@@ -94,5 +85,181 @@ func TestAIServer_Proofread_success(t *testing.T) {
 	}
 	if res.Msg.GetReport() != want {
 		t.Fatalf("report = %q, want %q", res.Msg.GetReport(), want)
+	}
+}
+
+type countingTextGenerator struct {
+	calls int
+}
+
+func (g *countingTextGenerator) GenerateText(context.Context, string) (string, error) {
+	g.calls++
+	return "生成結果", nil
+}
+
+func adminKeyHeader(h http.Header) { h.Set("X-Admin-Key", "k") }
+
+func TestAIServer_Proofread_inputLimitCountsRunes(t *testing.T) {
+	tests := []struct {
+		name          string
+		text          string
+		wantCode      connect.Code
+		wantGenCalled bool
+	}{
+		{
+			name:          "exactly_100000_multibyte_runes_is_accepted",
+			text:          strings.Repeat("あ", 100_000),
+			wantGenCalled: true,
+		},
+		{
+			name:     "100001_multibyte_runes_is_rejected",
+			text:     strings.Repeat("あ", 100_001),
+			wantCode: connect.CodeInvalidArgument,
+		},
+		{
+			name:          "surrounding_whitespace_is_not_counted",
+			text:          "  \n" + strings.Repeat("あ", 100_000) + "\t  ",
+			wantGenCalled: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gen := &countingTextGenerator{}
+			srv := rpcpkg.NewAIServer("k", nil, "gemini", gen, nil)
+			req := connect.NewRequest(&blogv1.ProofreadRequest{Text: tt.text})
+			adminKeyHeader(req.Header())
+
+			_, err := srv.Proofread(context.Background(), req)
+
+			if tt.wantCode == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else if connect.CodeOf(err) != tt.wantCode {
+				t.Fatalf("code = %v, want %v (err = %v)", connect.CodeOf(err), tt.wantCode, err)
+			}
+			if got := gen.calls > 0; got != tt.wantGenCalled {
+				t.Fatalf("generator called = %v, want %v", got, tt.wantGenCalled)
+			}
+		})
+	}
+}
+
+func TestAIServer_Summarize_inputLimitCountsRunes(t *testing.T) {
+	tests := []struct {
+		name          string
+		text          string
+		wantCode      connect.Code
+		wantGenCalled bool
+	}{
+		{
+			name:          "exactly_100000_multibyte_runes_is_accepted",
+			text:          strings.Repeat("あ", 100_000),
+			wantGenCalled: true,
+		},
+		{
+			name:     "100001_multibyte_runes_is_rejected",
+			text:     strings.Repeat("あ", 100_001),
+			wantCode: connect.CodeInvalidArgument,
+		},
+		{
+			name:          "surrounding_whitespace_is_not_counted",
+			text:          "  \n" + strings.Repeat("あ", 100_000) + "\t  ",
+			wantGenCalled: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gen := &countingTextGenerator{}
+			srv := rpcpkg.NewAIServer("k", nil, "gemini", gen, nil)
+			req := connect.NewRequest(&blogv1.SummarizeRequest{Text: tt.text})
+			adminKeyHeader(req.Header())
+
+			_, err := srv.Summarize(context.Background(), req)
+
+			if tt.wantCode == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else if connect.CodeOf(err) != tt.wantCode {
+				t.Fatalf("code = %v, want %v (err = %v)", connect.CodeOf(err), tt.wantCode, err)
+			}
+			if got := gen.calls > 0; got != tt.wantGenCalled {
+				t.Fatalf("generator called = %v, want %v", got, tt.wantGenCalled)
+			}
+		})
+	}
+}
+
+func TestAIServer_DraftSupport_inputLimitSumsPromptAndBodyRunes(t *testing.T) {
+	tests := []struct {
+		name          string
+		prompt        string
+		body          string
+		wantCode      connect.Code
+		wantGenCalled bool
+	}{
+		{
+			name:          "total_exactly_100000_split_between_prompt_and_body_is_accepted",
+			prompt:        strings.Repeat("い", 40_000),
+			body:          strings.Repeat("あ", 60_000),
+			wantGenCalled: true,
+		},
+		{
+			name:     "total_100001_split_between_prompt_and_body_is_rejected",
+			prompt:   strings.Repeat("い", 40_000),
+			body:     strings.Repeat("あ", 60_001),
+			wantCode: connect.CodeInvalidArgument,
+		},
+		{
+			name:          "prompt_only_exactly_100000_is_accepted",
+			prompt:        strings.Repeat("い", 100_000),
+			wantGenCalled: true,
+		},
+		{
+			name:     "prompt_only_100001_is_rejected",
+			prompt:   strings.Repeat("い", 100_001),
+			wantCode: connect.CodeInvalidArgument,
+		},
+		{
+			name:          "body_only_exactly_100000_is_accepted",
+			body:          strings.Repeat("あ", 100_000),
+			wantGenCalled: true,
+		},
+		{
+			name:     "body_only_100001_is_rejected",
+			body:     strings.Repeat("あ", 100_001),
+			wantCode: connect.CodeInvalidArgument,
+		},
+		{
+			name:          "prompt_surrounding_whitespace_is_not_counted",
+			prompt:        "  " + strings.Repeat("い", 50_000) + "  ",
+			body:          strings.Repeat("あ", 50_000),
+			wantGenCalled: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gen := &countingTextGenerator{}
+			srv := rpcpkg.NewAIServer("k", nil, "gemini", gen, nil)
+			req := connect.NewRequest(&blogv1.DraftSupportRequest{Prompt: tt.prompt, CurrentBody: tt.body})
+			adminKeyHeader(req.Header())
+
+			_, err := srv.DraftSupport(context.Background(), req)
+
+			if tt.wantCode == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else if connect.CodeOf(err) != tt.wantCode {
+				t.Fatalf("code = %v, want %v (err = %v)", connect.CodeOf(err), tt.wantCode, err)
+			}
+			if got := gen.calls > 0; got != tt.wantGenCalled {
+				t.Fatalf("generator called = %v, want %v", got, tt.wantGenCalled)
+			}
+		})
 	}
 }

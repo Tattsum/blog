@@ -9,7 +9,13 @@ on:
       - "proto/**"
       - "go.mod"
       - "go.sum"
-      - "backend/Dockerfile"
+      - "buf.yaml"
+      - "buf.gen.go.yaml"
+      - ".dockerignore"
+
+concurrency:
+  group: deploy-blog-api
+  cancel-in-progress: false
 
 jobs:
   deploy-api:
@@ -19,10 +25,10 @@ jobs:
       REGION: ${{ secrets.GCP_REGION || 'asia-northeast1' }}
       PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
       CONNECTION_NAME: ${{ secrets.GCP_PROJECT_ID }}:${{ secrets.GCP_REGION || 'asia-northeast1' }}:blog-mysql
+      IMAGE_NAME: ${{ secrets.IMAGE_NAME || 'blog-api' }}
+      SERVICE_NAME: ${{ secrets.CLOUD_RUN_SERVICE_NAME || 'blog-backend' }}
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
@@ -34,79 +40,45 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
 
-      - name: Detect migration changes
-        id: mig
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          BEFORE="${{ github.event.before }}"
-          AFTER="${{ github.sha }}"
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --name-only "$BEFORE" "$AFTER" | grep -q '^backend/db/migrations/'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Migrations skipped
-        if: steps.mig.outputs.changed != 'true'
-        run: echo "No migration changes detected; skipping migrations."
-
       - name: Run migrations (Cloud SQL Proxy + golang-migrate)
-        if: steps.mig.outputs.changed == 'true'
         env:
           MIGRATION_PASSWORD: ${{ secrets.MIGRATION_PASSWORD }}
           MIGRATION_DSN: ${{ secrets.MIGRATION_DSN }}
         run: |
-          set -e
+          set -euo pipefail
           if [ -n "$MIGRATION_PASSWORD" ]; then
             MIGRATION_DSN="mysql://migrate:$(python3 -c "import urllib.parse, os; p=os.environ.get('MIGRATION_PASSWORD',''); print(urllib.parse.quote(p, safe=''))")@tcp(127.0.0.1:3306)/blog?parseTime=true"
           fi
           if [ -z "$MIGRATION_DSN" ]; then
-            echo "MIGRATION_PASSWORD or MIGRATION_DSN not set, skipping migrations"
-            exit 0
+            echo "::error::Set MIGRATION_PASSWORD or MIGRATION_DSN before deploying the API."
+            exit 1
           fi
+          echo "::add-mask::$MIGRATION_DSN"
           PROXY_VER="2.14.2"
-          curl -sSLo cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
+          curl -fsSLo cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
           chmod +x cloud-sql-proxy
-          ./cloud-sql-proxy --port 3306 "$CONNECTION_NAME" &
+          ./cloud-sql-proxy --port 3306 --health-check --http-port 9090 "$CONNECTION_NAME" &
           PROXY_PID=$!
-          trap "kill $PROXY_PID 2>/dev/null || true" EXIT
-          sleep 5
-          curl -sSL https://github.com/golang-migrate/migrate/releases/download/v4.18.0/migrate.linux-amd64.tar.gz | tar xz -C /tmp
+          trap 'kill "$PROXY_PID" 2>/dev/null || true' EXIT
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9090/readiness > /dev/null
+          curl -fsSL https://github.com/golang-migrate/migrate/releases/download/v4.18.0/migrate.linux-amd64.tar.gz | tar xz -C /tmp
           /tmp/migrate -path backend/db/migrations -database "$MIGRATION_DSN" up
-          kill $PROXY_PID 2>/dev/null || true
 
       - name: Configure Docker for Artifact Registry
         run: |
-          gcloud auth configure-docker ${{ secrets.GCP_REGION || 'asia-northeast1' }}-docker.pkg.dev --quiet
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
       - name: Build and Push
-        env:
-          REGION: ${{ secrets.GCP_REGION || 'asia-northeast1' }}
-          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-          IMAGE_NAME: ${{ secrets.IMAGE_NAME || 'blog-api' }}
         run: |
-          docker build -t ${REGION}-docker.pkg.dev/${PROJECT_ID}/blog-repo/${IMAGE_NAME}:${GITHUB_SHA} -f backend/Dockerfile .
-          docker push ${REGION}-docker.pkg.dev/${PROJECT_ID}/blog-repo/${IMAGE_NAME}:${GITHUB_SHA}
+          image="${REGION}-docker.pkg.dev/${PROJECT_ID}/blog-repo/${IMAGE_NAME}:${GITHUB_SHA}"
+          docker build -t "$image" -f backend/Dockerfile .
+          docker push "$image"
 
       - name: Deploy to Cloud Run
-        env:
-          REGION: ${{ secrets.GCP_REGION || 'asia-northeast1' }}
-          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-          IMAGE_NAME: ${{ secrets.IMAGE_NAME || 'blog-api' }}
-          SERVICE_NAME: ${{ secrets.CLOUD_RUN_SERVICE_NAME || 'blog-backend' }}
         run: |
-          gcloud run deploy ${SERVICE_NAME} \
-            --project=${PROJECT_ID} \
-            --image=${REGION}-docker.pkg.dev/${PROJECT_ID}/blog-repo/${IMAGE_NAME}:${GITHUB_SHA} \
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$PROJECT_ID" \
+            --image="${REGION}-docker.pkg.dev/${PROJECT_ID}/blog-repo/${IMAGE_NAME}:${GITHUB_SHA}" \
             --platform=managed \
-            --region=${REGION} \
+            --region="$REGION" \
             --allow-unauthenticated

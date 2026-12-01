@@ -51,7 +51,7 @@ func (s *PostServer) ListPosts(ctx context.Context, req *connect.Request[blogv1.
 	case "published", "":
 		statusFilter = post.StatusPublished
 	case "draft":
-		if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+		if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 			return nil, err
 		}
 		statusFilter = post.StatusDraft
@@ -63,6 +63,7 @@ func (s *PostServer) ListPosts(ctx context.Context, req *connect.Request[blogv1.
 		Page:     page,
 		PageSize: pageSize,
 		TagID:    strings.TrimSpace(req.Msg.GetTagId()),
+		OmitBody: req.Msg.GetOmitBody(),
 	}
 	list, total, err := s.posts.List(ctx, filter)
 	if err != nil {
@@ -74,7 +75,7 @@ func (s *PostServer) ListPosts(ctx context.Context, req *connect.Request[blogv1.
 	}
 	return connect.NewResponse(&blogv1.ListPostsResponse{
 		Posts:      posts,
-		TotalCount: int32(total),
+		TotalCount: totalCountToProto(total),
 	}), nil
 }
 
@@ -97,7 +98,7 @@ func (s *PostServer) GetPost(ctx context.Context, req *connect.Request[blogv1.Ge
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("post not found"))
 	}
 	if !p.IsPublished() {
-		if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+		if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 			return nil, err
 		}
 	}
@@ -105,36 +106,39 @@ func (s *PostServer) GetPost(ctx context.Context, req *connect.Request[blogv1.Ge
 }
 
 func (s *PostServer) CreatePost(ctx context.Context, req *connect.Request[blogv1.CreatePostRequest]) (*connect.Response[blogv1.CreatePostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	title := strings.TrimSpace(req.Msg.GetTitle())
-	slug := strings.TrimSpace(req.Msg.GetSlug())
-	if slug == "" {
-		slug = s.generateSlug(ctx, req.Header(), title)
-	}
 	body := req.Msg.GetBodyMarkdown()
 	summary := req.Msg.GetSummary()
 	thumbnailURL := strings.TrimSpace(req.Msg.GetThumbnailUrl())
 	tagIDs := req.Msg.GetTagIds()
-	if err := validatePostFields(title, slug, body, summary, thumbnailURL, tagIDs); err != nil {
+	if err := validatePostFields(title, body, summary, thumbnailURL, tagIDs); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	now := time.Now()
+	slug := strings.TrimSpace(req.Msg.GetSlug())
+	if slug == "" {
+		slug = s.generateSlug(ctx, req.Header(), title)
+	}
+	if err := validatePostSlug(slug); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	p := &post.Post{
 		ID:           uuid.New().String(),
 		Title:        title,
 		Slug:         post.Slug(slug),
-		BodyMarkdown: req.Msg.GetBodyMarkdown(),
-		Summary:      req.Msg.GetSummary(),
+		BodyMarkdown: body,
+		Summary:      summary,
 		ThumbnailURL: thumbnailURL,
-		TagIDs:       req.Msg.GetTagIds(),
+		TagIDs:       tagIDs,
 		Status:       post.StatusDraft,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
 	if err := s.posts.Create(ctx, p); err != nil {
-		return nil, MapHandlerError(err)
+		return nil, mapPostError(err)
 	}
 	return connect.NewResponse(&blogv1.CreatePostResponse{Post: PostToProto(p)}), nil
 }
@@ -211,50 +215,52 @@ func containsJapanese(s string) bool {
 }
 
 func (s *PostServer) UpdatePost(ctx context.Context, req *connect.Request[blogv1.UpdatePostRequest]) (*connect.Response[blogv1.UpdatePostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()
 	if id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	p, err := s.posts.GetByID(ctx, id)
+	expected, err := expectedPostUpdate(req.Msg.ExpectedUpdatedAt)
 	if err != nil {
-		return nil, MapHandlerError(err)
+		return nil, err
 	}
-	if p == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("post not found"))
-	}
-	if req.Msg.Title != nil {
-		p.Title = strings.TrimSpace(*req.Msg.Title)
-	}
-	if req.Msg.Slug != nil {
-		p.Slug = post.Slug(strings.TrimSpace(*req.Msg.Slug))
-	}
-	if req.Msg.BodyMarkdown != nil {
-		p.BodyMarkdown = *req.Msg.BodyMarkdown
-	}
-	if req.Msg.Summary != nil {
-		p.Summary = *req.Msg.Summary
-	}
-	if req.Msg.ThumbnailUrl != nil {
-		p.ThumbnailURL = strings.TrimSpace(*req.Msg.ThumbnailUrl)
-	}
-	if req.Msg.TagIds != nil {
-		p.TagIDs = req.Msg.TagIds
-	}
-	if err := validatePostFields(p.Title, p.Slug.String(), p.BodyMarkdown, p.Summary, p.ThumbnailURL, p.TagIDs); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	p.UpdatedAt = time.Now()
-	if err := s.posts.Update(ctx, p); err != nil {
-		return nil, MapHandlerError(err)
+	p, err := s.posts.Update(ctx, id, expected, func(p *post.Post, _ time.Time) error {
+		if req.Msg.Title != nil {
+			p.Title = strings.TrimSpace(req.Msg.GetTitle())
+		}
+		if req.Msg.Slug != nil {
+			p.Slug = post.Slug(strings.TrimSpace(req.Msg.GetSlug()))
+		}
+		if req.Msg.BodyMarkdown != nil {
+			p.BodyMarkdown = req.Msg.GetBodyMarkdown()
+		}
+		if req.Msg.Summary != nil {
+			p.Summary = req.Msg.GetSummary()
+		}
+		if req.Msg.ThumbnailUrl != nil {
+			p.ThumbnailURL = strings.TrimSpace(req.Msg.GetThumbnailUrl())
+		}
+		if req.Msg.GetReplaceTagIds() || req.Msg.TagIds != nil {
+			p.TagIDs = req.Msg.GetTagIds()
+		}
+		if err := validatePostSlug(p.Slug.String()); err != nil {
+			return connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if err := validatePostFields(p.Title, p.BodyMarkdown, p.Summary, p.ThumbnailURL, p.TagIDs); err != nil {
+			return connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, mapPostError(err)
 	}
 	return connect.NewResponse(&blogv1.UpdatePostResponse{Post: PostToProto(p)}), nil
 }
 
 func (s *PostServer) DeletePost(ctx context.Context, req *connect.Request[blogv1.DeletePostRequest]) (*connect.Response[blogv1.DeletePostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()
@@ -277,7 +283,9 @@ func (s *PostServer) SearchPosts(ctx context.Context, req *connect.Request[blogv
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	list, total, err := s.posts.Search(ctx, query, page, pageSize)
+	list, total, err := s.posts.List(ctx, repository.ListPostsFilter{
+		Status: post.StatusPublished, Page: page, PageSize: pageSize, Query: query, OmitBody: req.Msg.GetOmitBody(),
+	})
 	if err != nil {
 		return nil, MapHandlerError(err)
 	}
@@ -287,33 +295,58 @@ func (s *PostServer) SearchPosts(ctx context.Context, req *connect.Request[blogv
 	}
 	return connect.NewResponse(&blogv1.SearchPostsResponse{
 		Posts:      posts,
-		TotalCount: int32(total),
+		TotalCount: totalCountToProto(total),
 	}), nil
 }
 
 func (s *PostServer) PublishPost(ctx context.Context, req *connect.Request[blogv1.PublishPostRequest]) (*connect.Response[blogv1.PublishPostResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()
 	if id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
 	}
-	p, err := s.posts.GetByID(ctx, id)
+	expected, err := expectedPostUpdate(req.Msg.ExpectedUpdatedAt)
 	if err != nil {
-		return nil, MapHandlerError(err)
+		return nil, err
 	}
-	if p == nil {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("post not found"))
-	}
-	now := time.Now()
-	if req.Msg.GetUnpublish() {
-		p.Unpublish(now)
-	} else {
-		p.Publish(now)
-	}
-	if err := s.posts.Update(ctx, p); err != nil {
-		return nil, MapHandlerError(err)
+	p, err := s.posts.Update(ctx, id, expected, func(p *post.Post, at time.Time) error {
+		if req.Msg.GetUnpublish() {
+			p.Unpublish(at)
+		} else {
+			p.Publish(at)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, mapPostError(err)
 	}
 	return connect.NewResponse(&blogv1.PublishPostResponse{Post: PostToProto(p)}), nil
+}
+
+func expectedPostUpdate(value *string) (*time.Time, error) {
+	if value == nil {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, *value)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("expected_updated_at must be an RFC3339 timestamp"))
+	}
+	return &t, nil
+}
+
+func mapPostError(err error) error {
+	switch {
+	case errors.Is(err, repository.ErrPostNotFound):
+		return connect.NewError(connect.CodeNotFound, err)
+	case errors.Is(err, repository.ErrPostChanged):
+		return connect.NewError(connect.CodeAborted, err)
+	case errors.Is(err, repository.ErrInvalidTags):
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, repository.ErrSlugTaken):
+		return connect.NewError(connect.CodeAlreadyExists, err)
+	default:
+		return MapHandlerError(err)
+	}
 }

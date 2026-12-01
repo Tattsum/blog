@@ -256,7 +256,7 @@ gcloud artifacts repositories create blog-repo \
    - **パブリック IP の場合**（ローカルや Cloud Run から TCP で接続）:
 
      ```bash
-     echo -n 'mysql://USER:PASSWORD@tcp(INSTANCE_IP:3306)/blog?parseTime=true' | \
+     echo -n 'USER:PASSWORD@tcp(INSTANCE_IP:3306)/blog?parseTime=true' | \
        gcloud secrets create DATABASE_DSN --data-file=- --project=$GCP_PROJECT_ID
      ```
 
@@ -297,69 +297,29 @@ gcloud artifacts repositories create blog-repo \
 - [ ] Cloud Run にサービスをデプロイし、シークレットと（必要なら）Cloud SQL 接続を設定する
 - [ ] 発行されたサービス URL を控える
 
-### 6.1.1 commit / push 前に手動で GCP（Cloud Run）を更新して確認する
+### 6.1.1 既存サービスのイメージを手動で更新する
 
-CI を使わず、ローカルでイメージをビルド → Artifact Registry に push → Cloud Run にデプロイ → 動作確認する手順です。
-
-**前提**: `gcloud` でログイン済み（`gcloud auth login`）、デフォルトプロジェクトまたは `GCP_PROJECT_ID` が本番用であること。
-
-1. **環境変数を設定**（リポジトリルートで）:
+1. [Terraform の切り替え手順](../terraform/README.md#3-cloud-sql-の準備と既存環境の切り替え)に沿って現行リビジョンに永続ストレージを設定し、マイグレーションを適用します。通常のイメージ更新とマイグレーションはセクション 8.3 の CI が担当します。
+2. 手動で更新する場合は、対象のプロジェクトとリージョンを設定し、リポジトリルートでイメージをビルドして push します。
 
    ```bash
-   export GCP_PROJECT_ID=kano-blog-prod
+   export GCP_PROJECT_ID=your-project-id
    export REGION=asia-northeast1
-   export CONNECTION_NAME=$GCP_PROJECT_ID:$REGION:blog-mysql
+   make docker-api
    ```
 
-2. **イメージをビルド**（Cloud Run 用・linux/amd64）:
-
-   ```bash
-   make docker-build-api
-   ```
-
-   - イメージは `asia-northeast1-docker.pkg.dev/kano-blog-prod/blog-repo/blog-api:latest` にタグ付けされる。
-
-3. **Artifact Registry に push**:
-
-   ```bash
-   make docker-push-api
-   ```
-
-   - 初回は `gcloud auth configure-docker` が走る。権限エラーなら `gcloud auth login` と Artifact Registry の権限を確認。
-
-4. **Cloud Run にデプロイ**（既存サービス `blog-backend` を更新）:
+3. 既存サービスにはイメージのみを指定します。DSN の参照バージョンと、ストレージ・AI の設定は既存リビジョンから引き継ぎます。
 
    ```bash
    gcloud run deploy blog-backend \
-     --project=$GCP_PROJECT_ID \
-     --region=$REGION \
-     --image=$REGION-docker.pkg.dev/$GCP_PROJECT_ID/blog-repo/blog-api:latest \
-     --platform=managed \
-     --allow-unauthenticated \
-     --port=8080 \
-     --add-cloudsql-instances=$CONNECTION_NAME \
-     --set-secrets=DATABASE_DSN=DATABASE_DSN:latest,ADMIN_API_KEY=ADMIN_API_KEY:latest \
-     --set-env-vars=GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION
+     --project="$GCP_PROJECT_ID" --region="$REGION" \
+     --image="$REGION-docker.pkg.dev/$GCP_PROJECT_ID/blog-repo/blog-api:latest"
+   SERVICE_URL=$(gcloud run services describe blog-backend \
+     --project="$GCP_PROJECT_ID" --region="$REGION" --format='value(status.url)')
+   curl --fail "$SERVICE_URL/ready"
    ```
 
-   - デプロイ完了時に **Service URL** が表示される。
-
-5. **動作確認**（regional URL で `/health` を確認）:
-
-   ```bash
-   # プロジェクト番号は describe で確認するか、表示された Service URL から分かる
-   curl -sS "https://blog-backend-1098008862560.asia-northeast1.run.app/health"
-   # => ok が返れば成功
-   ```
-
-   - URL が不明な場合:  
-     `gcloud run services describe blog-backend --project=$GCP_PROJECT_ID --region=$REGION --format='value(status.url)'`  
-     で取得したドメインの **regional 形式**（`https://blog-backend-PROJECT_NUMBER.asia-northeast1.run.app`）で `/health` を叩く。
-
-ここまで問題なければ、続けて commit / push してよい。
-
-**Terraform state を既存の `blog-backend` に合わせる場合**（state にまだ `blog-api` が残っているとき）:  
-既存の `blog-backend` を state に取り込む import 手順は [terraform-import-blog-backend.md](terraform-import-blog-backend.md) を参照。本番では実施済みのため、別環境や state 再構築時のみ参照する。
+4. 新しいイメージの起動を確認後、Terraform で `/ready` の起動プローブと h2c を設定します。既存サービスを新しく Terraform 管理に入れるときは[取り込み手順](terraform-import-blog-backend.md)も確認してください。
 
 ### 6.1.2 イメージのローカルビルド・実行で確認する（push 前の検証）
 
@@ -379,7 +339,7 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
    make docker-run-api-local
    ```
 
-   - ポート `8080` で待ち受け。`DATABASE_DSN` 未設定のため RPC ハンドラは登録されず、`/health` と `/healthz` のみ有効。
+   - ポート `8080` で待ち受けます。`DATABASE_DSN` 未設定時は `/health` が 200、`/ready` が 503 を返します。
 
 3. **動作確認**（起動したターミナルとは別のターミナルで）:
 
@@ -396,7 +356,7 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
 
    ```bash
    docker run --rm -p 8080:8080 \
-     -e DATABASE_DSN="mysql://user:pass@tcp(host.docker.internal:3306)/blog?parseTime=true" \
+     -e DATABASE_DSN="user:pass@tcp(host.docker.internal:3306)/blog?parseTime=true" \
      -e ADMIN_API_KEY="dummy-for-local" \
      blog-api:local
    ```
@@ -417,7 +377,7 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
 
 2. **Cloud Run にデプロイ（本番推奨: サービス名 `blog-backend`）**
    - **PORT は env に渡さない**（予約名。Cloud Run が自動設定する）。
-   - **Cloud SQL の Unix ソケット接続**（推奨）＋ Secret ＋ Vertex 用 env の例:
+   - 新規サービスを手動で作成する場合の GCS 例です。先にマイグレーション、API 専用 DB ユーザーとシークレット、Cloud SQL の接続権限、バケットと書込権限を用意します。R2 の設定値は 6.6 を参照してください。
 
    ```bash
    export GCP_PROJECT_ID=your-project-id
@@ -430,10 +390,11 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
      --image=$REGION-docker.pkg.dev/$GCP_PROJECT_ID/blog-repo/blog-api:latest \
      --platform=managed \
      --allow-unauthenticated \
-     --port=8080 \
+     --port=8080 --use-http2 \
+     --startup-probe='httpGet.path=/ready,periodSeconds=10,timeoutSeconds=2,failureThreshold=24' \
      --add-cloudsql-instances=$CONNECTION_NAME \
-     --set-secrets=DATABASE_DSN=DATABASE_DSN:latest,ADMIN_API_KEY=ADMIN_API_KEY:latest \
-     --set-env-vars=GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION
+     --update-secrets="DATABASE_DSN=DATABASE_DSN:${API_DSN_VERSION:?API 用 DSN のバージョンを指定},ADMIN_API_KEY=ADMIN_API_KEY:latest" \
+     --update-env-vars="GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,GOOGLE_CLOUD_LOCATION=us-east5,MEDIA_STORAGE=gcs,GCS_MEDIA_BUCKET=${GCS_MEDIA_BUCKET:?作成済みバケットを指定}"
    ```
 
    - デプロイ完了時に **Service URL** が表示される（例: `https://blog-backend-PROJECT_NUMBER.asia-northeast1.run.app`）。
@@ -445,8 +406,8 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
    - **生存確認**: 本番では **`/health`** を使用する（推奨）。**`/healthz` は Cloud Run で使えない**。Google Cloud の [Known issues - Reserved URL paths](https://cloud.google.com/run/docs/known-issues#reserved_url_paths) によれば、**末尾が `z` で終わるパスは予約**されており使用不可。衝突を避けるため **末尾が `z` のパスは避ける**ことが推奨されている。そのためアプリでは `/health` を用意し、ヘルスチェック・動作確認は `/health` を使う。
      - `curl -sS "https://blog-backend-PROJECT_NUMBER.asia-northeast1.run.app/health"` → **`ok`** が返れば API は生きている。
      - ルート **`/`** で `404 page not found`（text/plain）とアプリのヘッダーが返る場合も、コンテナには届いている。
-   - **URL が 2 本ある場合**: サービスによっては **regional**（`....asia-northeast1.run.app`）と **短い方**（`...-an.a.run.app`）の両方が付く。**`/health` や `/` で Google の 404 HTML になるときは、もう一方の URL を試す**。フロントの **`NEXT_PUBLIC_API_URL` は実際に応答が返る方**に合わせる。
-   - 取得した URL（末尾スラッシュなし）を **Cloudflare / `wrangler.jsonc` / `frontend/.env.production`** の `NEXT_PUBLIC_API_URL` に設定する。
+   - 同一オリジンの `/api` を利用するフロントでは、プロキシの転送先に応答を確認した Cloud Run サービス URL を指定します。
+   - 本番の `NEXT_PUBLIC_API_URL` は同一オリジンの絶対 URL `https://tattsum.com/api` とし、取得した Cloud Run の URL を同一オリジンプロキシの転送先に指定します。Server Component の取得は相対 URL を解決できないため、`/api` だけにはしません（[7.6](#76-手順-4-環境変数と-wrangler-設定) と同じ値）。
 
 ### 6.3 管理ユーザー（seed）の作成
 
@@ -470,7 +431,7 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
 
    - **migrate のパスワード**: Terraform の `terraform.tfvars` の **`db_root_password`** と同じ値（Terraform の `google_sql_user.migrate` で同じパスワードを設定している）。
    - **DSN 形式**: go-sql-driver/mysql は **`mysql://` スキーム非対応**のため、**`migrate:パスワード@tcp(127.0.0.1:3306)/blog?parseTime=true`** のように先頭に `mysql://` を付けないこと。付けるとユーザー名が `mysql` と解釈され `Access denied for user 'mysql'@'...'` になる。
-   - **パスワードに `+` が含まれる場合**: **シェルからシングルクォートで渡すときは `+` をそのまま**でよい（`export DATABASE_DSN='migrate:パスワード@tcp(...)'`）。`%2B` にするとドライバがデコードせずそのまま送り、認証に失敗することがある。コード内で DSN を組み立てる場合は percent エンコード（`+` → `%2B` 等）を行う。
+   - **パスワードに `+` が含まれる場合**: **シェルからシングルクォートで渡すときは `+` をそのまま**でよい（`export DATABASE_DSN='migrate:パスワード@tcp(...)'`）。`%2B` にするとドライバがデコードせずそのまま送り、認証に失敗することがある。URL エンコードが必要なのはマイグレーション CLI に渡す接続 URL です。
 
    ```bash
    export DATABASE_DSN='migrate:ここにdb_root_passwordを入れる@tcp(127.0.0.1:3306)/blog?parseTime=true'
@@ -492,9 +453,9 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
 
 管理画面の「本文から要約を生成」「下書き支援」は、**Cloud Run に `GOOGLE_CLOUD_PROJECT` が入っていれば** Vertex 上の Gemini を使う。未設定のままならローカル要約／プレースホルダにフォールバックする。
 
-- **Terraform 利用時**: `terraform/vertex_ai.tf` で実行 SA に `roles/aiplatform.user` を付与済み。`cloudrun.tf` で `GOOGLE_CLOUD_PROJECT` と `GOOGLE_CLOUD_LOCATION`（リージョン）を env に渡している。`terraform apply` 後に API を再デプロイすれば有効。
+- **Terraform 利用時**: 実行サービスアカウントの Vertex 権限とプロジェクトを設定します。Gemini は `vertex_gemini_location`（省略時はアプリの `us`）、Claude は `vertex_claude_location`（既定 `us-east5`）でロケーションを指定します。
 - **手動デプロイ時**: 次を追加する。
-  - `--set-env-vars=GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION`（既存の `--set-env-vars` と結合する場合はカンマ区切りで併記）
+  - `--update-env-vars="GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID"` でプロジェクトを指定します。Gemini のリージョンを上書きする場合は `VERTEX_GEMINI_LOCATION` を追加します。
   - 実行 SA に `roles/aiplatform.user` を付与:
 
     ```bash
@@ -503,7 +464,7 @@ CI を使わず、ローカルでイメージをビルド → Artifact Registry 
       --role="roles/aiplatform.user"
     ```
 
-- **モデル変更**: Cloud Run の環境変数 `VERTEX_GEMINI_MODEL`（例: `gemini-2.5-flash` / `gemini-3.1-flash-lite-preview`）。**利用可能なモデル ID は Model Garden の一覧（publishers/google/models）にあるものを使う**。
+- Gemini のモデルとロケーションを上書きするときは `VERTEX_GEMINI_MODEL` と `VERTEX_GEMINI_LOCATION` を指定します。既定は `gemini-3.5-flash-lite` と `us` です。利用するモデルが対象ロケーションで提供されていることを Model Garden で確認します。
 
 #### 6.4.1 利用可能な Gemini モデルを一次情報で確認する（Model Garden）
 
@@ -529,21 +490,22 @@ curl -sS \
     | [.name, .versionId] | @tsv'
 ```
 
-`publishers/google/models/gemini-2.5-flash` のように出た末尾（`gemini-2.5-flash`）を `VERTEX_GEMINI_MODEL` に指定する。
+`publishers/google/models/gemini-3.5-flash-lite` のように出た末尾（`gemini-3.5-flash-lite`）を `VERTEX_GEMINI_MODEL` に指定する。
 
 ### 6.5 Vertex AI 上の Claude を使う（任意）
 
 Gemini の代わりに **Partner モデル（Claude）** を使う場合:
 
-- Cloud Run の環境変数 **`AI_PROVIDER=vertex-claude`**（または `claude`）を設定する。同一の `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` と `roles/aiplatform.user` を利用。
-- 任意で **`VERTEX_CLAUDE_MODEL`**（例: `claude-sonnet-4-6` / `claude-opus-4`）。未設定時はコード側デフォルトを使用。リージョンによって Model Garden で利用可否が異なる。
+- Cloud Run に `AI_PROVIDER=vertex-claude`（または `claude`）を指定します。`GOOGLE_CLOUD_PROJECT` と実行サービスアカウントの `roles/aiplatform.user` は Gemini と共通です。
+- Claude の既定モデルは `claude-sonnet-4-6`、既定ロケーションは `us-east5` です。明示指定には `VERTEX_CLAUDE_MODEL` と `GOOGLE_CLOUD_LOCATION` を使います。旧モデルを明示指定している環境では利用可能なモデル・リージョンへ更新してください。[Google Cloud の Sonnet 4.6 対応リージョン](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/sonnet-4-6)
 - 実装は `anthropic-sdk-go` の Vertex オプション（ADC）。本番では Claude が有効なリージョンを選ぶこと。
 
 #### 6.5.0 管理画面から Gemini / Claude を切り替える
 
 管理画面 `/admin` のナビゲーションにある **「AI」プルダウン**から、記事編集時の要約・下書き支援に使うプロバイダを選択できる。
 
-- `Gemini（デフォルト）`: `X-AI-Provider` ヘッダなし（サーバ側の `AI_PROVIDER` または Gemini を優先）
+- `サーバーの既定`: `X-AI-Provider` を送らず、サーバー側の `AI_PROVIDER` 設定を使用します。
+- `Gemini`: `X-AI-Provider: gemini` を送ります。
 - `Claude`: `X-AI-Provider: claude` を付与し、Vertex Claude が有効ならそちらを利用
 
 選択状態はブラウザの `sessionStorage`（キー: `blog-ai-provider`）に保存され、ページをまたいでも同一ブラウザ内では継続される。ログアウトするとセッションとあわせてクリアされる。
@@ -555,7 +517,7 @@ ACCESS_TOKEN="$(gcloud auth application-default print-access-token)"
 curl -sS \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   -H "X-Goog-User-Project: $GCP_PROJECT_ID" \
-  "https://us-central1-aiplatform.googleapis.com/v1beta1/publishers/anthropic/models?pageSize=200" \
+  "https://us-east5-aiplatform.googleapis.com/v1beta1/publishers/anthropic/models?pageSize=200" \
   | jq -r '.publisherModels[]
     | select(.name | test("models/claude-"))
     | [.name, .versionId] | @tsv'
@@ -563,11 +525,11 @@ curl -sS \
 
 末尾（例: `claude-sonnet-4-6`）を `VERTEX_CLAUDE_MODEL` に指定する。Model Garden 上で `requestAccess` が出るモデルは、コンソールの指示に従ってアクセス申請が必要。
 
-また、未設定のままでも Claude が動くケースがありますが、コード側デフォルトモデル（`claude-sonnet-4-5-20250929`）が Model Garden 上で利用できない場合は、Cloud Run ログに `Publisher Model ... was not found or your project does not have access to it` のような 404/NOT_FOUND が出ます。その場合は、`terraform.tfvars` の `vertex_claude_model`（および必要なら `ai_provider=vertex-claude`）を利用可能なモデル ID に固定し、`terraform apply` 後に API を再デプロイしてください。
+Cloud Run ログにモデルの利用権限や所在に関するエラーが出た場合は、対象リージョンで利用可能なモデル ID とプロジェクトの利用権限を確認します。モデルを変更するときは `vertex_claude_model` を設定して `terraform apply` します。
 
-### 6.6 メディアアップロードを GCS または R2 で永続化する（推奨）
+### 6.6 メディアアップロードを GCS または R2 で永続化する
 
-管理画面からアップロードしたサムネイル・本文画像の URL が **`https://<Cloud Run URL>/uploads/xxx`** の場合、**Cloud Run のコンテナはエフェメラル**なため、再起動・再デプロイでファイルが消え、画像が 404 になります。本番では **GCS または R2 に保存**してください。
+Cloud Run の API 起動には `MEDIA_STORAGE=gcs` または `r2` と、選択したストレージの接続設定が必要です。ローカルファイルはリビジョン間で共有されません。既存サービスは新イメージを適用する前に、ストレージの設定と既存画像の移行状況を確認してください。
 
 #### GCS を選ぶ場合
 
@@ -619,8 +581,7 @@ R2 のカスタムドメインで Error 1014 が出る場合、GCS + GCP Load Ba
 - **Cloud Run に環境変数を追加**:
   - `MEDIA_STORAGE=r2`
   - `R2_ACCOUNT_ID`（Cloudflare アカウント ID。ダッシュボードの URL や Overview で確認）
-  - `R2_ACCESS_KEY_ID`（上記 API トークンの Access Key ID）
-  - `R2_SECRET_ACCESS_KEY`（上記 API トークンの Secret Access Key）
+  - `R2_ACCESS_KEY_ID` と `R2_SECRET_ACCESS_KEY` は、上記トークンのアクセスキー ID と秘密鍵を個別の Secret Manager バージョンに保存して参照します。実行サービスアカウントには各シークレットの `roles/secretmanager.secretAccessor` を付与します。
   - `R2_BUCKET`（バケット名、例: `blog-media`）
   - `R2_PUBLIC_BASE_URL`（公開 URL のベース。r2.dev の場合は「Public development URL」の値、カスタムドメインの場合はその URL。末尾スラッシュなし）
   - **Terraform で Cloud Run を管理している場合**: `terraform.tfvars` に `media_storage = "r2"` と R2 用変数（`r2_account_id`, `r2_access_key_id`, `r2_secret_access_key`, `r2_bucket`, `r2_public_base_url`）を設定して `terraform apply` する。例は [terraform/terraform.tfvars.example](../terraform/terraform.tfvars.example) を参照。
@@ -764,23 +725,9 @@ Cloudflare Pages は Terraform での管理が難しいため、ここではダ�
 8. **Save and Deploy** をクリックする。  
    - 初回ビルドが開始される。ルートを `frontend` にしているため、`frontend` 内の `package.json` と `next.config.ts` が使われる。
 
-### 7.5 手順 3: Node バージョンの指定（推奨）
+### 7.5 手順 3: Node バージョンを確認する
 
-Cloudflare Pages のビルドで使う Node バージョンを固定すると、ビルドが安定しやすいです。
-
-1. リポジトリの **`frontend`** ディレクトリ直下に **`.nvmrc`** を作成する（未作成の場合）。  
-   - 中身は 1 行で **`20`** または **`22`**（例: `20`）。  
-   - 多くの Cloudflare ビルド環境では `.nvmrc` が読まれ、そのバージョンが使われる。
-
-2. **`frontend/package.json`** に **`engines`** を追加する（任意だが推奨）:
-
-   ```json
-   "engines": {
-     "node": ">=20.0.0"
-   }
-   ```
-
-3. 上記をコミット・push すると、次回のデプロイからその Node バージョンが使われる。
+フロントのビルドには `frontend/.nvmrc` と CI が指定する Node.js 24 系を使います。Cloudflare のビルドログでバージョンを確認し、ビルド設定で Node.js のバージョンを上書きしている場合も 24 系に合わせてください。
 
 ### 7.6 手順 4: 環境変数と wrangler 設定
 
@@ -790,7 +737,7 @@ Cloudflare Pages のビルドで使う Node バージョンを固定すると、
 
 - `@opennextjs/cloudflare` / `wrangler`（開発依存）の都合で `undici` が脆弱性レンジに入ることがあるため、本リポジトリでは `frontend/package.json` の `overrides` で安全なバージョンに固定する運用を採用しています（`npm audit` の結果を優先）。
 - **ローカル用**: `vars.NEXT_PUBLIC_API_URL` に `http://localhost:8080` を記載。
-- **本番用**: `env.production.vars.NEXT_PUBLIC_API_URL` に Cloud Run の **regional URL**（例: `https://blog-backend-PROJECT_NUMBER.asia-northeast1.run.app`）を記載。あわせて Next のビルド時に読まれる **`frontend/.env.production`** にも同じ URL を記載する。**`terraform output cloud_run_url` は短い URL を返すため本番では使わず、`/health` が `ok` になる regional URL を直接記載する。**
+- **本番用**: `frontend/.env.production` と `env.production.vars.NEXT_PUBLIC_API_URL` には `https://tattsum.com/api` を指定します。Cloudflare が同一オリジンの `/api` を Cloud Run に転送します。
 - **Cloudflare ダッシュボードの「変数とシークレット」には `NEXT_PUBLIC_API_URL` を設定しない**。設定するとダッシュボードの値が優先され、リポジトリを更新しても反映されない。URL 変更時は `.env.production` と `wrangler.jsonc` の両方を更新し、push して再デプロイする。
 - **ドメイン・ルート**: `workers_dev: true` で `blog.<アカウント>.workers.dev`（例: `blog.kurohari35.workers.dev`）を有効化。`routes` にカスタムドメイン（例: `tattsum.com`）を `custom_domain: true` で記載すると、デプロイ時に Cloudflare が DNS と証明書を整備する。プレビュー URL（`*-blog.xxx.workers.dev`）は Git 連携時のブランチごとのプレビュー用で、ダッシュボード側の挙動に依存する。
 - ローカルで `npm run preview` や `npm run deploy` を実行するときは、このファイルが参照されます（`npx wrangler deploy` 単体では `.open-next` が無いため失敗します）。
@@ -849,8 +796,8 @@ Cloudflare Pages のビルドで使う Node バージョンを固定すると、
 | `npm run build` で Next が見つからない | ルートが `frontend` か確認。`frontend/package.json` に `next` が入っているか確認。 |
 | `.open-next/worker.js` was not found | **Deploy command** を **`npm run deploy`** に変更する。`npx wrangler deploy` だけでは OpenNext のビルドが走らず `.open-next` が作られない。 |
 | Cloud Run の URL で `curl /healthz` が Google の 404 HTML | **`/healthz` は Cloud Run の予約パス**（[Known issues - Reserved URL paths](https://cloud.google.com/run/docs/known-issues#reserved_url_paths): 末尾 `z` のパスは使用不可）。**`/health`** を使う（アプリで用意済み）。本番は **`blog-backend`** ・**regional URL** を推奨。 |
-| 本番で API に接続できない | リポジトリの **`frontend/.env.production`** と **`frontend/wrangler.jsonc`** の `NEXT_PUBLIC_API_URL` が **regional URL**（例: `https://blog-backend-1098008862560.asia-northeast1.run.app`）になっているか確認。末尾スラッシュなし。**Cloudflare ダッシュボードに同名の変数がある場合は削除**（リポジトリを正とする）。変更後は push して再デプロイ。 |
-| Node のバージョン不一致 | `frontend/.nvmrc` に `20` または `22` を入れ、再デプロイ。 |
+| 本番で API に接続できない | `frontend/.env.production` と `frontend/wrangler.jsonc` の本番 URL が `https://tattsum.com/api` で一致していること、Cloudflare の転送先と Cloud Run の `/ready` を確認する。 |
+| Node のバージョン不一致 | ビルド環境の Node.js を `frontend/.nvmrc` と同じ 24 系に設定して再デプロイする。 |
 | 403 / CORS エラー | Cloud Run 側で CORS が許可されているか、および `NEXT_PUBLIC_API_URL` が正しいか確認。 |
 | **POST /upload が 404** | 環境変数（`MEDIA_STORAGE=r2` 等）が入っていても、**動いているコンテナイメージが古い**と `/upload` は登録されない。**GitHub Actions の「Deploy API (Cloud Run)」ワークフローを手動実行**（Actions タブ → Deploy API → Run workflow）して最新コードでイメージをビルド・デプロイする。ローカルで `make docker-api` して push する場合は、Artifact Registry への `artifactregistry.repositories.uploadArtifacts` 権限が必要。 |
 | **R2 カスタムドメインで画像が Error 1014（CNAME Cross-User Banned）** | 上記「6.6 R2 を選ぶ場合」直下の **R2 カスタムドメインで Error 1014** の項を参照。Zone Hold の解除、ゾーン制限（フィッシング報告・未払い）の解消、同一アカウント確認。暫定は `r2_public_base_url` を r2.dev の URL に変更。 |
@@ -873,7 +820,7 @@ Workload Identity Federation を使う場合、`.github/workflows/deploy-api.yml
 
 ```yaml
 - name: Authenticate to Google Cloud (OIDC)
-  uses: google-github-actions/auth@v2
+  uses: google-github-actions/auth@v3
   with:
     workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github-actions-pool/providers/github-oidc
     service_account: blog-deploy@GCP_PROJECT_ID.iam.gserviceaccount.com
@@ -899,178 +846,29 @@ jobs:
 
 #### 必要な設定
 
-1. **（初回のみ）マイグレーション用ユーザー `migrate` に権限を付与**
-   - Terraform で `migrate`@'%' ユーザーが作成される（`terraform/cloudsql.tf`）。Proxy 経由（`cloudsqlproxy~IP`）からの接続は、host が `%` のユーザーでないと「Access denied」になるため、root ではなくこのユーザーを CI で使う。
-   - **初回のみ**、Cloud SQL に接続して以下を実行する（GCP Console の「Cloud Shell で接続」や、ローカルで Cloud SQL Auth Proxy を起動したうえで `mysql` クライアントから root で接続して実行）。
+1. [Terraform の導入手順](../terraform/README.md#3-cloud-sql-の準備と既存環境の切り替え)に沿って Cloud SQL と DB ユーザーを用意します。CI は `migrate`、Cloud Run は `blog_api` を使います。既存環境では Cloudflare の本番自動公開を一時停止し、DB → 新しい API への全量切り替え → Terraform の設定反映・全量確認 → UI 公開の順で進めます。開いていた管理画面を再読み込みし、再ログインしてください。
+2. GitHub Actions の Secrets に次のどちらかを設定します。
+   - `MIGRATION_PASSWORD` は `migrate` ユーザーのパスワードです。Terraform の `db_root_password`（省略時は同名の sensitive output）をそのまま指定します。ワークフローが接続 URL 用にエンコードします。
+   - `MIGRATION_DSN` は接続 URL 全体を指定する場合に使います。例は `mysql://migrate:PASSWORD@tcp(127.0.0.1:3306)/blog?parseTime=true` です。パスワード中の記号は URL エンコードしてください。`db_name` を変更した環境ではこの方法で接続先 DB を指定します。`MIGRATION_PASSWORD` が設定されているとそちらが優先されます。
+3. デプロイ用サービスアカウントに `roles/cloudsql.client` を付与して、Cloud SQL Auth Proxy から接続できるようにします。Cloud Run で API を動かすサービスアカウントの権限は Terraform が設定します。
+4. デプロイ先の `CLOUD_RUN_SERVICE_NAME` と Terraform の `cloud_run_service_name` を揃えます。どちらの既定値も `blog-backend` です。
 
-     ```sql
-     GRANT ALL PRIVILEGES ON `blog`.* TO 'migrate'@'%';
-     FLUSH PRIVILEGES;
-     ```
+#### 実行順序
 
-2. **GitHub Secrets にマイグレーション用の Secret を追加（いずれか一方）**
-   - **推奨: `MIGRATION_PASSWORD`** — 値は Terraform の `db_root_password` を**そのまま**（URL エンコード不要）。ワークフロー側で DSN を組み立てるため、`+` などの特殊文字でもそのままでよい。
-   - **代替: `MIGRATION_DSN`** — 全文を指定する場合。形式: `mysql://migrate:パスワード@tcp(127.0.0.1:3306)/blog?parseTime=true`。パスワードに `+` などが含まれる場合は URL エンコード（例: `+` → `%2B`）が必要。
-
-3. **デプロイ用サービスアカウントに Cloud SQL Client ロールを付与**
-   - マイグレーション実行時に Cloud SQL Auth Proxy がインスタンスに接続するため、デプロイ用 SA（例: `blog-deploy@PROJECT_ID.iam.gserviceaccount.com`）に **Cloud SQL Client**（`roles/cloudsql.client`）を付与する。
-   - 例（Terraform で作成した `blog-mysql` の場合）:
-
-     ```bash
-     gcloud projects add-iam-policy-binding $GCP_PROJECT_ID \
-       --member="serviceAccount:blog-deploy@${GCP_PROJECT_ID}.iam.gserviceaccount.com" \
-       --role="roles/cloudsql.client"
-     ```
-
-4. **（上記 1 の GRANT が未実施の場合）** 先に「1. マイグレーション用ユーザーに権限を付与」を実行してから、GitHub Secrets の `MIGRATION_PASSWORD`（推奨）または `MIGRATION_DSN` を設定し、デプロイを実行する。
-
-5. **Cloud Run サービス名を CI と Terraform で揃える**
-   - **デプロイ先サービス名**: `deploy-api.yml` は **`gcloud run deploy ${SERVICE_NAME}`** とし、**`SERVICE_NAME`** は GitHub Secret **`CLOUD_RUN_SERVICE_NAME`**（未設定時は **`blog-backend`**）。
-   - **`terraform.tfvars`** の **`cloud_run_service_name`** も同じ値（例: `blog-backend`）にする。Artifact Registry のイメージ名（例: `blog-api`）とは別。
-   - **CI の deploy はイメージのみ更新**（Secret・Cloud SQL・env は Terraform 管理のため `gcloud run deploy` では指定しない）。
-   - **Terraform state がまだ `blog-api` のまま**の場合: `terraform state list | grep cloud_run` で確認。サービスを手動で `blog-backend` に作り直したあと Terraform を合わせるなら、`terraform import` で既存 `blog-backend` を取り込むか、state から古いリソースを外してから `apply` する（運用に合わせて [handover.md](handover.md) を参照）。
-
-#### 8.3.1 初回セットアップ詳細（Step 2・Step 3）
-
-以下は「migrate に権限付与」と「MIGRATION_DSN 設定」を、初回だけ確実に行うための詳細手順です。
-
----
-
-##### Step 2: 初回のみ — migrate ユーザーに DB 権限を付与
-
-Terraform で作成した `migrate` ユーザーは、作成直後はどのデータベースにもアクセスできません。root で Cloud SQL に接続し、`blog` データベースに対する権限を 1 回だけ付与する必要があります。
-
-###### 2-1. Cloud SQL に接続する（いずれか一方でよい）
-
-- **方法 A: GCP Console の Cloud Shell から接続（推奨）**
-  1. [Google Cloud Console](https://console.cloud.google.com/) を開き、プロジェクト（例: `kano-blog-prod`）を選択する。
-  2. 左メニューから **SQL**（または「データベース」→「SQL」）を開く。
-  3. インスタンス **blog-mysql** をクリックする。
-  4. 画面上部の **「Cloud Shell で接続」** をクリックする（または、あらかじめ Cloud Shell を開いておき、次のコマンドを実行する）。
-  5. 接続方法で **「gcloud sql connect を使用」** を選び、表示されるコマンドを実行する（MySQL では `--database` は使えないため付けない）。例:
-
-     ```bash
-     gcloud sql connect blog-mysql --user=root --project=kano-blog-prod
-     ```
-
-  6. パスワードを聞かれたら、**Terraform の `db_root_password`**（`terraform/terraform.tfvars` に記載の値）を入力する。
-  7. 接続できたら、MySQL のプロンプト（`mysql>`）が表示される。
-
-- **方法 B: ローカル PC から Cloud SQL Auth Proxy + mysql クライアントで接続**
-  1. [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/mysql/connect-auth-proxy) をダウンロードし、PATH の通った場所に置く（または `curl` で取得）。
-  2. ターミナルでプロキシを起動する（接続名は Terraform の `output cloud_sql_connection_name` で確認可能）:
-
-     ```bash
-     cloud-sql-proxy --port 3306 kano-blog-prod:asia-northeast1:blog-mysql
-     ```
-
-  3. **別のターミナル**で、mysql クライアントをインストール済みであれば:
-
-     ```bash
-     mysql -h 127.0.0.1 -P 3306 -u root -p blog
-     ```
-
-  4. パスワードを聞かれたら、**Terraform の `db_root_password`** を入力する。
-  5. `mysql>` プロンプトが表示されれば接続成功。
-
-###### 2-2. root で接続できない場合（Access denied for 'root'@'cloudsqlproxy~...'）
-
-**原因**: Cloud SQL Proxy 経由だと接続元が `cloudsqlproxy~<IP>` と見え、root がその host を許可していないと拒否されます。パスワードが正しくても「Access denied」になります。
-
-**対処（公開 IP で直接接続する）**: Proxy を使わず、インスタンスの**公開 IP** に mysql クライアントで接続すると、接続元が単なる IP になり、`root@'%'` で通ることがあります。
-
-1. **認証済みネットワークに Cloud Shell の IP を追加**
-   - GCP Console → **SQL** → **blog-mysql** → **接続**（Connections）タブ。
-   - **認証済みネットワーク** → **ネットワークを追加**。
-   - 名前: 例 `cloudshell`。ネットワーク: **34.81.32.136/32**（Cloud Shell の外向き IP。別の環境ならそのマシンの IP を指定）。**保存**。
-
-2. **インスタンスの公開 IP を確認**
-   - 同じ **接続** タブの「このインスタンスの接続名」付近に、**公開 IP アドレス**が表示されます。例: `34.84.xxx.xxx`。メモする。
-
-3. **Cloud Shell で mysql クライアントを入れて接続**
-   - Cloud Shell で次を実行（`<PUBLIC_IP>` は上記の公開 IP に置き換え）:
-
-     ```bash
-     sudo apt-get update && sudo apt-get install -y default-mysql-client
-     mysql -h <PUBLIC_IP> -u root -p
-     ```
-
-   - パスワードを聞かれたら、**Terraform の `db_root_password`**（`terraform.tfvars` の値）を入力する。
-
-4. **接続できたら 2-3 の SQL を実行**
-   - `mysql>` プロンプトで、前述の `GRANT` と `FLUSH PRIVILEGES` を実行する。
-
-5. **（任意）セキュリティのため認証済みネットワークを削除**
-   - 接続・GRANT が終わったら、**接続** タブで追加したネットワークを削除してよい。
-
-**それでも接続できない場合**: root のパスワードが Terraform の `db_root_password` と一致しているか確認する。GCP Console の **SQL → blog-mysql → ユーザー** で root のパスワードを**リセット**し、`terraform.tfvars` の `db_root_password` と同一にしてから再度試す。
-
-###### 2-3. SQL を実行する
-
-MySQL のプロンプト（`mysql>`）が表示されている状態で、以下を 1 行ずつ実行します。
-
-```sql
-GRANT ALL PRIVILEGES ON `blog`.* TO 'migrate'@'%';
-FLUSH PRIVILEGES;
-```
-
-- `Query OK` や `Rows affected: 0` などが出れば成功です。
-- 終了する場合は `exit` または `\q` で MySQL を抜け、Cloud Shell の場合はそのまま、ローカルの場合はプロキシを Ctrl+C で止めてください。
-
-これで、CI から `migrate` ユーザーで接続したときに `blog` データベースに対してマイグレーション（CREATE TABLE 等）を実行できるようになります。
-
----
-
-##### Step 3: GitHub Secrets にマイグレーション用 Secret を設定する
-
-CI（deploy-api ワークフロー）が本番 DB に接続するために、GitHub のリポジトリに Secret を登録します。**MIGRATION_PASSWORD を推奨**（パスワードをそのまま入れればよく、URL エンコード不要）。
-
-###### 3-1. 推奨: MIGRATION_PASSWORD を登録
-
-1. GitHub でリポジトリ（例: `Tattsum/blog`）を開く。
-2. **Settings** → **Secrets and variables** → **Actions** を開く。
-3. **New repository secret** をクリックする。
-4. **Name** に **`MIGRATION_PASSWORD`** と入力する。
-5. **Secret** に、**Terraform の `db_root_password` の値をそのまま**貼り付ける（`+` などの特殊文字もそのままでよい。ワークフロー側で URL エンコードする）。
-6. **Add secret** で保存する。
-
-###### 3-2. 代替: MIGRATION_DSN を登録
-
-- **Name**: `MIGRATION_DSN`
-- **Secret**: `mysql://migrate:パスワード@tcp(127.0.0.1:3306)/blog?parseTime=true`
-- パスワードに `+`, `=`, `/`, `?`, `#`, `@` が含まれる場合は URL エンコード（例: `+` → `%2B`）が必要。
-
-###### 3-3. 確認
-
-- `MIGRATION_PASSWORD` と `MIGRATION_DSN` の両方がある場合は、**MIGRATION_PASSWORD** が使われます。
-- 設定後、`main` に push するか、Actions から「Deploy API (Cloud Run)」ワークフローを手動実行すると、「Run migrations」ステップでマイグレーションが実行されます。
-
----
-
-##### このあと（Step 4 以降）
-
-- デプロイ用サービスアカウントに **Cloud SQL Client** ロールが付与されていること（本セクション「3. デプロイ用サービスアカウントに Cloud SQL Client ロールを付与」）を確認する。
-- 以上で、CI 上のマイグレーションとデプロイが通る状態になります。
-
-#### 挙動
-
-- `MIGRATION_PASSWORD` も `MIGRATION_DSN` も未設定の場合は「Run migrations」ステップはスキップされ、ビルド・デプロイのみ実行される。
-- いずれか設定済みの場合: Auth → Cloud SQL Proxy 起動 → `migrate up` → プロキシ終了 → ビルド・Push → Cloud Run デプロイ、の順で実行される。
-
----
+CI はデプロイのたびに Cloud SQL Auth Proxy の起動を待ち、DB に記録されたバージョンから `migrate up` を実行します。適用済みならイメージのビルドに進みます。認証情報が未設定の場合やマイグレーションが失敗した場合はそこで終了します。失敗の原因を取り除いてワークフローを再実行してください。
 
 ## 9. 動作確認
 
 ### 9.1 やること
 
-- [ ] Cloud Run のサービス URL に **`/health`** を GET して 200 と `ok` が返ることを確認する（`/healthz` は Cloud Run で 404 になる場合があるため `/health` を推奨）
+- [ ] Cloud Run のサービス URL の `/ready` が 200 を返し、API の初期化が完了したことを確認する。プロセスの生存確認には `/health` を使う
 - [ ] Cloudflare Pages の URL を開き、トップ・記事一覧が表示されることを確認する
 - [ ] フロントから API（記事一覧・検索など）が呼ばれていることを確認する（ブラウザの開発者ツールのネットワークタブなど）
-- [ ] 管理画面（`/admin`）でログインまたは API キー入力ができ、記事一覧・編集ができることを確認する
+- [ ] 管理画面（`/admin`）にメールとパスワード、または API キーで入り、記事一覧と編集画面を開けることを確認する
 
 ### 9.2 CORS
 
-- Connect および本プロジェクトの API は、ブラウザからのクロスオリジンリクエストを許可する設定になっている想定です。別ドメインで 403 などが出る場合は、Cloud Run のレスポンスヘッダや Connect の CORS 設定を確認してください。
+ブラウザから Cloud Run に直接アクセスする場合は、フロントのオリジンを `CORS_ALLOWED_ORIGINS` にカンマ区切りで指定します。フロントの `/api` 経由であれば同一オリジンでアクセスできます。
 
 ---
 

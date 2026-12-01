@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -24,18 +25,22 @@ func bearerToken(header http.Header) string {
 	return strings.TrimSpace(v[len(bearerPrefix):])
 }
 
-func RequireAdminOrSession(adminKey string, header http.Header, sessionStore SessionStore) error {
-	return requireAdminOrSession(adminKey, header, sessionStore)
+func RequireAdminOrSession(ctx context.Context, adminKey string, header http.Header, sessionStore SessionStore) error {
+	return requireAdminOrSession(ctx, adminKey, header, sessionStore)
 }
 
-func requireAdminOrSession(adminKey string, header http.Header, sessionStore SessionStore) error {
+func requireAdminOrSession(ctx context.Context, adminKey string, header http.Header, sessionStore SessionStore) error {
 	if adminKey != "" && header.Get(adminKeyHeader) == adminKey {
 		return nil
 	}
 	if sessionStore != nil {
 		token := bearerToken(header)
 		if token != "" {
-			if _, ok := sessionStore.Get(token); ok {
+			userID, err := sessionStore.Get(ctx, token)
+			if err != nil {
+				return MapHandlerError(err)
+			}
+			if userID != "" {
 				return nil
 			}
 		}

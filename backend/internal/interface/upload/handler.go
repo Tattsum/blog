@@ -2,6 +2,8 @@ package upload
 
 import (
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -27,17 +29,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if err := rpc.RequireAdminOrSession(h.adminKey, r.Header, h.sessionStore); err != nil {
-		code := http.StatusForbidden
+	if err := rpc.RequireAdminOrSession(r.Context(), h.adminKey, r.Header, h.sessionStore); err != nil {
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
-			code = http.StatusForbidden
+			writeJSONError(w, http.StatusForbidden, "unauthorized")
+		} else {
+			writeJSONError(w, http.StatusInternalServerError, "authorization unavailable")
 		}
-		writeJSONError(w, code, "unauthorized")
 		return
 	}
 
-	const maxMultipartMem = 110 << 20
-	if err := r.ParseMultipartForm(maxMultipartMem); err != nil {
+	const maxMultipartOverhead = 1 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, uploadapp.MaxVideoSize+maxMultipartOverhead)
+	if err := r.ParseMultipartForm(8 << 20); err != nil { //nolint:gosec // 直前の MaxBytesReader で本文を制限済みだが、G120 は r.Body への制限を認識しない（gosec 自身のテストサンプルに同ケースあり）
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "upload too large")
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, "invalid multipart form")
 		return
 	}
@@ -86,17 +93,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(struct {
-		URL string `json:"url"`
-	}{URL: publicURL})
+	writeJSON(w, uploadResponse{URL: publicURL})
+}
+
+type uploadResponse struct {
+	URL string `json:"url"`
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
 }
 
 func writeJSONError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(struct {
-		Error string `json:"error"`
-	}{Error: msg})
+	writeJSON(w, errorResponse{Error: msg})
+}
+
+// ヘッダー送出後の書き込み失敗はクライアントへ返せないため、ログに残すだけにする。
+func writeJSON(w http.ResponseWriter, body any) {
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Warn("upload response write failed", "err", err)
+	}
 }
 
 func extFromFilename(filename string) string {

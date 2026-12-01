@@ -28,6 +28,7 @@ message ListPostsRequest {
   int32 page_size = 2;
   string status = 3;
   string tag_id = 4;
+  bool omit_body = 5;
 }
 
 message ListPostsResponse {
@@ -64,6 +65,8 @@ message UpdatePostRequest {
   optional string summary = 5;
   repeated string tag_ids = 6;
   optional string thumbnail_url = 7;
+  bool replace_tag_ids = 8;
+  optional string expected_updated_at = 9;
 }
 
 message UpdatePostResponse {
@@ -80,6 +83,7 @@ message SearchPostsRequest {
   string query = 1;
   int32 page = 2;
   int32 page_size = 3;
+  bool omit_body = 4;
 }
 
 message SearchPostsResponse {
@@ -90,6 +94,7 @@ message SearchPostsResponse {
 message PublishPostRequest {
   string id = 1;
   bool unpublish = 2;
+  optional string expected_updated_at = 3;
 }
 
 message PublishPostResponse {

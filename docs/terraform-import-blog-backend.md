@@ -25,4 +25,4 @@ terraform import google_cloud_run_v2_service.blog_api kano-blog-prod/asia-northe
 terraform import google_cloud_run_v2_service_iam_member.public "projects/kano-blog-prod/locations/asia-northeast1/services/blog-backend roles/run.invoker allUsers"
 ```
 
-import 後は `terraform plan` が No changes または軽微な drift のみになる想定。drift があれば `terraform apply` で Terraform の定義に合わせられる。
+import 後は `terraform plan` でイメージが維持されることと、DB や既存ユーザーの削除・置換が含まれないことを確認する。新しい API 専用ユーザーへの切り替えや `/ready` 起動プローブの導入を含む場合は、[Terraform の導入手順](../terraform/README.md#3-cloud-sql-の準備と既存環境の切り替え) に沿ってから適用する。

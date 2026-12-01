@@ -9,6 +9,19 @@ on:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: blog_test
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
     steps:
       - uses: actions/checkout@v6
 
@@ -21,7 +34,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
           cache-dependency-path: go.sum
 
       - name: Install buf
@@ -46,15 +59,31 @@ jobs:
       - name: Generate proto (Go + TypeScript)
         run: npm run generate:proto
 
+      - name: Prepare test database
+        env:
+          MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: |
+          for migration in backend/db/migrations/*.up.sql; do
+            mysql --protocol=tcp -h 127.0.0.1 -P "$MYSQL_PORT" -u root blog_test < "$migration"
+          done
+
       - name: Go test
+        env:
+          BLOG_TEST_MYSQL_DSN: root@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/blog_test?parseTime=true
         run: go test ./...
 
       - name: Go lint
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest && golangci-lint run ./...
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
 
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Frontend lint
+        working-directory: frontend
+        run: npm run lint
 
       - name: Frontend test
         working-directory: frontend

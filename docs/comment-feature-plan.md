@@ -23,9 +23,9 @@
 
 | 観点 | 対策 |
 | --- | --- |
-| **XSS** | コメント本文はプレーンテキスト固定。記事本文の `MarkdownBody` と異なり `dangerouslySetInnerHTML` を一切通さず、React の自動エスケープで描画する。 |
+| **XSS** | コメント本文は JSX のテキストとして描画し、React の自動エスケープを使う。記事本文は既存の `MarkdownBody` が Markdown を描画する。 |
 | **スパム（bot）** | ハニーポット欄（`website`）を用意し、値が入っていたら成功を装って静かに破棄する。 |
-| **スパム（量）** | IP 単位のインメモリ・トークンバケットでレート制限（例: 1 IP あたり 1 分 5 件・1 時間 20 件）。超過時は `ResourceExhausted`。 |
+| **スパム（量）** | IP 単位のインメモリ・トークンバケットを予定する。例は 1 分 5 件・1 時間 20 件で、超過時は `ResourceExhausted`。Cloud Run ではインスタンスごとに件数を数え、再起動時にリセットされる。 |
 | **プライバシー** | `author_email` は保存するが公開レスポンスでは必ず空にし、管理用レスポンスでのみ実値を返す。 |
 | **入力検証** | 名前 1〜80 字、本文 1〜2000 字、制御文字除去。メールは任意（入力時のみ形式・255 字を検証）。対象記事が存在し公開済みであることを確認する。 |
 
@@ -85,7 +85,9 @@ type CommentRepository interface {
 
 ---
 
-## 5. DB マイグレーション `backend/db/migrations/000003_create_comments`
+## 5. DB マイグレーション
+
+`000003` は管理者セッションに使用済み。コメント実装時に `backend/db/migrations/` の未使用の次番号を採番する。
 
 ```sql
 -- up
@@ -188,5 +190,5 @@ mux.Handle(commentPath, commentHandler)
 
 | 種別 | ファイル |
 | --- | --- |
-| **新規** | `domain/comment/comment.go`, `infrastructure/mysql/comment_repository.go`, `interface/rpc/comment_server.go`, `db/migrations/000003_create_comments.{up,down}.sql`, `proto/blog/v1/comment.proto`, フロント `admin/comments/page.tsx`・コメント表示/投稿コンポーネント |
+| **新規** | `domain/comment/comment.go`, `infrastructure/mysql/comment_repository.go`, `interface/rpc/comment_server.go`, `db/migrations/` にコメントテーブルの up/down SQL、`proto/blog/v1/comment.proto`, フロント `admin/comments/page.tsx`・コメント表示/投稿コンポーネント |
 | **追記** | `domain/repository/repository.go`, `interface/rpc/validation.go`, `interface/rpc/converter.go`, `cmd/server/main.go`, `admin/AdminNav.tsx`, `posts/[slug]/page.tsx`, `lib/admin-api.ts`, 各テスト |

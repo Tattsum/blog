@@ -14,8 +14,8 @@ resource "google_sql_database_instance" "main" {
     }
 
     backup_configuration {
-      enabled            = true
-      start_time         = "03:00"
+      enabled                        = true
+      start_time                     = "03:00"
       point_in_time_recovery_enabled = false
     }
 
@@ -36,4 +36,19 @@ resource "google_sql_user" "migrate" {
   project  = var.project_id
   host     = "%"
   password = local.db_root_password
+}
+
+resource "google_sql_user" "blog_api" {
+  name           = "blog_api"
+  instance       = google_sql_database_instance.main.name
+  project        = var.project_id
+  host           = "%"
+  password       = random_password.blog_api.result
+  database_roles = ["blog_api_dml"]
+}
+
+resource "google_project_iam_member" "blog_api_cloudsql_client" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${data.google_project.project.number}-compute@developer.gserviceaccount.com"
 }

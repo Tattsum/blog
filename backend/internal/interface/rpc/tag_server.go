@@ -27,6 +27,20 @@ func NewTagServer(tags repository.TagRepository, adminKey string, sessionStore S
 
 func (s *TagServer) ListTags(ctx context.Context, req *connect.Request[blogv1.ListTagsRequest]) (*connect.Response[blogv1.ListTagsResponse], error) {
 	page := max(req.Msg.GetPage(), 1)
+	if slug := req.Msg.GetSlug(); slug != "" {
+		match, err := s.tags.GetBySlug(ctx, tag.Slug(slug))
+		if err != nil {
+			return nil, MapHandlerError(err)
+		}
+		result := &blogv1.ListTagsResponse{}
+		if match != nil && match.Slug.String() == slug {
+			result.TotalCount = 1
+			if page == 1 {
+				result.Tags = []*blogv1.Tag{TagToProto(match)}
+			}
+		}
+		return connect.NewResponse(result), nil
+	}
 	pageSize := req.Msg.GetPageSize()
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
@@ -41,12 +55,12 @@ func (s *TagServer) ListTags(ctx context.Context, req *connect.Request[blogv1.Li
 	}
 	return connect.NewResponse(&blogv1.ListTagsResponse{
 		Tags:       tags,
-		TotalCount: int32(total),
+		TotalCount: totalCountToProto(total),
 	}), nil
 }
 
 func (s *TagServer) CreateTag(ctx context.Context, req *connect.Request[blogv1.CreateTagRequest]) (*connect.Response[blogv1.CreateTagResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(req.Msg.GetName())
@@ -74,7 +88,7 @@ func (s *TagServer) CreateTag(ctx context.Context, req *connect.Request[blogv1.C
 }
 
 func (s *TagServer) DeleteTag(ctx context.Context, req *connect.Request[blogv1.DeleteTagRequest]) (*connect.Response[blogv1.DeleteTagResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	id := req.Msg.GetId()

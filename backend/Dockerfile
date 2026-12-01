@@ -1,4 +1,4 @@
-FROM golang:1.24-bullseye AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS builder
 
 WORKDIR /app
 

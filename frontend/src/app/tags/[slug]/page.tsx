@@ -2,27 +2,32 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/Header";
 import { postClient, tagClient } from "@/lib/api";
+import { Pagination } from "@/components/Pagination";
+import { pageNumber, type ListSearchParams } from "@/lib/pagination";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: ListSearchParams };
+const pageSize = 20;
 
 export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
   return { title: `タグ: ${decodeURIComponent(slug)} | ブログ` };
 }
 
-export default async function TagPostsPage({ params }: Props) {
+export default async function TagPostsPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const slugDecoded = decodeURIComponent(slug);
-  const tagRes = await tagClient.listTags({ page: 1, pageSize: 500 });
-  const tag = tagRes.tags?.find((t) => t.slug === slugDecoded);
+  const page = pageNumber((await searchParams).page);
+  const tagRes = await tagClient.listTags({ slug: slugDecoded });
+  const tag = tagRes.tags.find((candidate) => candidate.slug === slugDecoded);
   if (!tag) {
     notFound();
   }
 
   const listRes = await postClient.listPosts({
     status: "published",
-    page: 1,
-    pageSize: 20,
+    page,
+    pageSize,
+    omitBody: true,
     tagId: tag.id,
   });
 
@@ -71,6 +76,7 @@ export default async function TagPostsPage({ params }: Props) {
           ))}
         </ul>
       )}
+      <Pagination pathname={`/tags/${encodeURIComponent(tag.slug)}`} page={page} pageSize={pageSize} totalCount={listRes.totalCount} />
     </main>
   );
 }

@@ -3,6 +3,31 @@ resource "google_cloud_run_v2_service" "blog_api" {
   project  = var.project_id
   location = var.region
 
+  depends_on = [
+    google_project_iam_member.blog_api_cloudsql_client,
+    google_secret_manager_secret_iam_member.database_dsn,
+    google_secret_manager_secret_iam_member.admin_api_key,
+    google_secret_manager_secret_version.admin_api_key,
+    google_secret_manager_secret_iam_member.r2,
+  ]
+
+  lifecycle {
+    ignore_changes = [template[0].containers[0].image]
+
+    precondition {
+      condition     = var.media_storage != "gcs" || try(trimspace(var.gcs_media_bucket) != "", false)
+      error_message = "GCS を使うには gcs_media_bucket を指定してください。"
+    }
+
+    precondition {
+      condition = !local.use_r2 || alltrue([
+        for value in [var.r2_account_id, var.r2_access_key_id, var.r2_secret_access_key, var.r2_bucket, var.r2_public_base_url] :
+        try(trimspace(value) != "", false)
+      ])
+      error_message = "R2 を使うにはアカウント ID、アクセスキー ID、秘密鍵、バケット、公開 URL をすべて指定してください。"
+    }
+  }
+
   template {
     scaling {
       min_instance_count = 0
@@ -19,6 +44,20 @@ resource "google_cloud_run_v2_service" "blog_api" {
     containers {
       image = var.cloud_run_image
 
+      ports {
+        name           = "h2c"
+        container_port = 8080
+      }
+
+      startup_probe {
+        http_get {
+          path = "/ready"
+        }
+        timeout_seconds   = 2
+        period_seconds    = 10
+        failure_threshold = 24
+      }
+
       volume_mounts {
         name       = "cloudsql"
         mount_path = "/cloudsql"
@@ -29,7 +68,7 @@ resource "google_cloud_run_v2_service" "blog_api" {
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.database_dsn.id
-            version = "latest"
+            version = google_secret_manager_secret_version.blog_api_dsn.version
           }
         }
       }
@@ -50,15 +89,25 @@ resource "google_cloud_run_v2_service" "blog_api" {
       }
       env {
         name  = "GOOGLE_CLOUD_LOCATION"
-        value = "us-central1"
+        value = var.vertex_claude_location
       }
       env {
         name  = "AI_PROVIDER"
         value = var.ai_provider
       }
-      env {
-        name  = "VERTEX_GEMINI_MODEL"
-        value = var.vertex_gemini_model
+      dynamic "env" {
+        for_each = var.vertex_gemini_model != "" ? [1] : []
+        content {
+          name  = "VERTEX_GEMINI_MODEL"
+          value = var.vertex_gemini_model
+        }
+      }
+      dynamic "env" {
+        for_each = var.vertex_gemini_location != "" ? [1] : []
+        content {
+          name  = "VERTEX_GEMINI_LOCATION"
+          value = var.vertex_gemini_location
+        }
       }
       dynamic "env" {
         for_each = var.vertex_claude_model != "" ? [1] : []
@@ -73,12 +122,9 @@ resource "google_cloud_run_v2_service" "blog_api" {
         value = var.cors_allowed_origins
       }
 
-      dynamic "env" {
-        for_each = var.media_storage == "gcs" && var.gcs_media_bucket != null && var.gcs_media_bucket != "" ? [1] : []
-        content {
-          name  = "MEDIA_STORAGE"
-          value = "gcs"
-        }
+      env {
+        name  = "MEDIA_STORAGE"
+        value = var.media_storage
       }
       dynamic "env" {
         for_each = var.media_storage == "gcs" && var.gcs_media_bucket != null && var.gcs_media_bucket != "" ? [1] : []
@@ -98,29 +144,20 @@ resource "google_cloud_run_v2_service" "blog_api" {
       dynamic "env" {
         for_each = local.use_r2 ? [1] : []
         content {
-          name  = "MEDIA_STORAGE"
-          value = "r2"
-        }
-      }
-      dynamic "env" {
-        for_each = local.use_r2 ? [1] : []
-        content {
           name  = "R2_ACCOUNT_ID"
           value = var.r2_account_id
         }
       }
       dynamic "env" {
-        for_each = local.use_r2 ? [1] : []
+        for_each = google_secret_manager_secret_version.r2
         content {
-          name  = "R2_ACCESS_KEY_ID"
-          value = var.r2_access_key_id
-        }
-      }
-      dynamic "env" {
-        for_each = local.use_r2 ? [1] : []
-        content {
-          name  = "R2_SECRET_ACCESS_KEY"
-          value = var.r2_secret_access_key
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.r2[env.key].id
+              version = env.value.version
+            }
+          }
         }
       }
       dynamic "env" {

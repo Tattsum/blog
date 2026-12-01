@@ -9,7 +9,7 @@ import { AIService } from "@/gen/blog/v1/ai_pb";
 import { AuthService } from "@/gen/blog/v1/auth_pb";
 import { edgeSafeFetch } from "@/lib/edge-safe-fetch";
 
-const AI_PROVIDER_STORAGE_KEY = "blog-ai-provider";
+export const AI_PROVIDER_STORAGE_KEY = "blog-ai-provider";
 
 const baseUrl =
   typeof window !== "undefined"
@@ -100,7 +100,8 @@ export async function uploadMedia(
   }
   const form = new FormData();
   form.append("file", file);
-  const res = await edgeSafeFetch(`${baseUrl}/upload`, {
+  const uploadUrl = process.env.NEXT_PUBLIC_UPLOAD_URL?.trim();
+  const res = await edgeSafeFetch(uploadUrl ? new URL(uploadUrl).href : `${baseUrl}/upload`, {
     method: "POST",
     headers,
     body: form,

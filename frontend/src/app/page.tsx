@@ -2,27 +2,32 @@ import Link from "next/link";
 import { postClient } from "@/lib/api";
 import type { Post } from "@/gen/blog/v1/post_pb";
 import { Header } from "@/components/Header";
+import { Pagination } from "@/components/Pagination";
+import { pageNumber, type ListSearchParams } from "@/lib/pagination";
+
+const pageSize = 20;
 
 export const metadata = {
   title: "ブログ",
   description: "個人ブログのトップページ",
 };
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams: ListSearchParams }) {
+  const page = pageNumber((await searchParams).page);
   let posts: Post[] = [];
   let totalCount = 0;
   let error: string | null = null;
 
   try {
     const res = await postClient.listPosts({
-      page: 1,
-      pageSize: 20,
+      page,
+      pageSize,
+      omitBody: true,
     });
     posts = res.posts ?? [];
     totalCount = res.totalCount ?? 0;
-  } catch (e) {
-    error =
-      e instanceof Error ? e.message : "記事一覧の取得に失敗しました。";
+  } catch {
+    error = "記事一覧の取得に失敗しました。";
   }
 
   return (
@@ -92,13 +97,9 @@ export default async function HomePage() {
               </li>
             ))}
           </ul>
-          {totalCount > 20 && (
-            <p style={{ marginTop: 16, fontSize: "0.875rem", color: "var(--muted)" }}>
-              全 {totalCount} 件（1 ページ目を表示中）
-            </p>
-          )}
         </section>
       )}
+      {!error && <Pagination pathname="/" page={page} pageSize={pageSize} totalCount={totalCount} />}
     </div>
   );
 }

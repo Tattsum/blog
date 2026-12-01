@@ -1,0 +1,8 @@
+**
+!go.mod
+!go.sum
+!buf.yaml
+!buf.gen.go.yaml
+!proto/**/*.proto
+!backend/cmd/**/*.go
+!backend/internal/**/*.go

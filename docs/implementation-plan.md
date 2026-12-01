@@ -66,7 +66,7 @@
 - **サービスごとの実装状況**
   - PostService: ListPosts / GetPost（公開のみ／draft 一覧は要認証）、CreatePost / UpdatePost / DeletePost / SearchPosts / PublishPost 実装済み（作成・更新・削除・公開は X-Admin-Key 必須）。
   - TagService: ListTags / CreateTag / DeleteTag 実装済み（Create/Delete は X-Admin-Key 必須）。
-  - AuthService: 実装済み（Login / Logout / GetMe、メモリセッション・bcrypt パスワード検証）。AIService: 実装済み（ダミー）。
+  - AuthService は Login / Logout / GetMe を提供する。パスワードは bcrypt で検証し、セッションは MySQL で共有する。AIService の設定はフェーズ 3 を参照。
 - **今後の作業**
   - 管理画面を AuthService（ログイン・セッション）ベースに切り替え（バックエンドは実装済み。フロントは X-Admin-Key と併存可）。
   - **エラーハンドリングの共通化（実施）**: `rpc.MapHandlerError` で repo 由来の err を `CodeInternal`＋汎用メッセージに正規化。AuthServer（Login/GetMe）、PostServer、TagServer の repo 呼び出し失敗時はすべて MapHandlerError 経由に統一済み。
@@ -91,7 +91,7 @@
   - 共通ヘッダーに「管理」リンクを追加。
 - **AI 連携 UI（実施済み）**
   - バックエンド: `AIService`（Summarize / DraftSupport）を connect-go で実装。**Vertex AI 連携**: `GOOGLE_CLOUD_PROJECT` が設定されていれば `google.golang.org/genai`（BackendVertexAI）で Gemini を呼び出す。未設定時は従来どおりローカル要約／プレースホルダにフォールバック。
-  - Terraform: `terraform/vertex_ai.tf` で Cloud Run 実行 SA に `roles/aiplatform.user` を付与。`cloudrun.tf` で `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` を注入。任意で `VERTEX_GEMINI_MODEL`（デフォルト `gemini-2.0-flash-001`）でモデル変更可。
+  - Terraform は Cloud Run の実行サービスアカウントに `roles/aiplatform.user` を付与する。モデルと処理場所の既定値、環境変数は [AI モデルの設定](ai-model-providers.md#1-現状) を参照。
   - 管理画面: `/admin/posts/[id]/edit` に「本文から要約を生成」（Summarize）と「下書き支援」（DraftSupport）。提案本文はワンクリックで本文に反映可能。
 - **今後の作業**
   - トークン上限・タイムアウトの調整、利用コストの監視、プロンプトの A/B。

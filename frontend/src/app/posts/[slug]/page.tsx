@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { postClient } from "@/lib/api";
 import { Header } from "@/components/Header";
 import { MarkdownBody } from "@/components/MarkdownBody";
@@ -7,45 +9,30 @@ import { ShareBar } from "@/components/ShareBar";
 
 type Props = { params: Promise<{ slug: string }> };
 
+const getPublishedPost = cache(async (slug: string) => {
+  try {
+    const { post } = await postClient.getPost({ id: slug });
+    return post ?? notFound();
+  } catch (error) {
+    if (error instanceof ConnectError && (error.code === Code.NotFound || error.code === Code.PermissionDenied)) {
+      notFound();
+    }
+    throw error;
+  }
+});
+
 export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
-  try {
-    const res = await postClient.getPost({ id: slug });
-    const post = res.post;
-    if (!post) return { title: "記事が見つかりません" };
-    return {
-      title: `${post.title} | ブログ`,
-      description: post.summary || undefined,
-    };
-  } catch {
-    return { title: "記事が見つかりません" };
-  }
+  const post = await getPublishedPost(slug);
+  return {
+    title: `${post.title} | ブログ`,
+    description: post.summary || undefined,
+  };
 }
 
 export default async function PostPage({ params }: Props) {
   const { slug } = await params;
-  let title = "";
-  let bodyMarkdown = "";
-  let thumbnailUrl = "";
-  let publishedAt = "";
-  let notFoundErr = false;
-
-  try {
-    const res = await postClient.getPost({ id: slug });
-    const post = res.post;
-    if (!post) {
-      notFoundErr = true;
-    } else {
-      title = post.title;
-      bodyMarkdown = post.bodyMarkdown ?? "";
-      thumbnailUrl = post.thumbnailUrl ?? "";
-      publishedAt = post.publishedAt ?? "";
-    }
-  } catch {
-    notFoundErr = true;
-  }
-
-  if (notFoundErr) notFound();
+  const { title, bodyMarkdown, thumbnailUrl, publishedAt } = await getPublishedPost(slug);
 
   return (
     <div className="container article-page">

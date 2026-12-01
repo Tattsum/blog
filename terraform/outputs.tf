@@ -11,5 +11,5 @@ output "cloud_sql_connection_name" {
 output "db_root_password" {
   value       = var.db_root_password != null ? null : random_password.db_root[0].result
   sensitive   = true
-  description = "Terraform で生成した root パスワード（var.db_root_password 未設定時のみ）。マイグレーション実行時に使用"
+  description = "Terraform が生成した migrate ユーザーのパスワード（var.db_root_password 未設定時のみ）"
 }

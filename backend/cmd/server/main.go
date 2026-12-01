@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect"
 	connectcors "connectrpc.com/cors"
 	appai "github.com/Tattsum/blog/backend/internal/application/ai"
 	uploadapp "github.com/Tattsum/blog/backend/internal/application/upload"
@@ -22,12 +23,28 @@ import (
 	"github.com/rs/cors"
 )
 
+const rpcReadMaxBytes = 1 << 20
+
+var rpcReadLimit = connect.WithReadMaxBytes(rpcReadMaxBytes)
+
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	initLogging()
 
 	addr := ":" + envOrDefault("PORT", "8080")
 
 	mux := http.NewServeMux()
+	ready := false
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) {
+		if !ready {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok"))
@@ -36,33 +53,6 @@ func main() {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok"))
 	})
-
-	allowedOrigins := strings.Split(envOrDefault("CORS_ALLOWED_ORIGINS", "https://tattsum.com,http://localhost:3000"), ",")
-	for i := range allowedOrigins {
-		allowedOrigins[i] = strings.TrimSpace(allowedOrigins[i])
-	}
-	corsHandler := cors.New(cors.Options{
-		AllowedOrigins:   allowedOrigins,
-		AllowedMethods:   connectcors.AllowedMethods(),
-		AllowedHeaders:   append(connectcors.AllowedHeaders(), "Authorization", "X-Admin-Key"),
-		ExposedHeaders:   connectcors.ExposedHeaders(),
-		MaxAge:           7200,
-		AllowCredentials: true,
-	}).Handler(securityHeaders(mux))
-
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           requestLog(corsHandler),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	go func() {
-		slog.Info("listening", "addr", addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("server error", "err", err)
-			os.Exit(1)
-		}
-	}()
 
 	dsn := os.Getenv("DATABASE_DSN")
 	if dsn != "" {
@@ -74,7 +64,7 @@ func main() {
 		})
 		if err != nil {
 			slog.Error("database", "err", err)
-			os.Exit(1)
+			return 1
 		}
 		defer func() {
 			if err := db.Close(); err != nil {
@@ -85,7 +75,7 @@ func main() {
 		postRepo := mysql.NewPostRepository(db)
 		tagRepo := mysql.NewTagRepository(db)
 		userRepo := mysql.NewUserRepository(db)
-		sessionStore := rpc.NewMemSessionStore()
+		sessionStore := mysql.NewSessionStore(db)
 		adminKey := os.Getenv("ADMIN_API_KEY")
 
 		var geminiGen appai.TextGenerator
@@ -110,10 +100,10 @@ func main() {
 			slog.Info("ai provider default", "name", "vertex-gemini")
 		}
 
-		postPath, postHandler := blogv1connect.NewPostServiceHandler(rpc.NewPostServer(postRepo, adminKey, sessionStore, provider, geminiGen, claudeGen))
-		tagPath, tagHandler := blogv1connect.NewTagServiceHandler(rpc.NewTagServer(tagRepo, adminKey, sessionStore))
-		aiPath, aiHandler := blogv1connect.NewAIServiceHandler(rpc.NewAIServer(adminKey, sessionStore, provider, geminiGen, claudeGen))
-		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour))
+		postPath, postHandler := blogv1connect.NewPostServiceHandler(rpc.NewPostServer(postRepo, adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
+		tagPath, tagHandler := blogv1connect.NewTagServiceHandler(rpc.NewTagServer(tagRepo, adminKey, sessionStore), rpcReadLimit)
+		aiPath, aiHandler := blogv1connect.NewAIServiceHandler(rpc.NewAIServer(adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
+		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour), rpcReadLimit)
 
 		mux.Handle(postPath, postHandler)
 		mux.Handle(tagPath, tagHandler)
@@ -122,61 +112,87 @@ func main() {
 		slog.Info("rpc handlers registered")
 
 		var mediaStorage uploadapp.MediaStorage
-		switch strings.ToLower(strings.TrimSpace(os.Getenv("MEDIA_STORAGE"))) {
+		mediaStorageKind := strings.ToLower(strings.TrimSpace(os.Getenv("MEDIA_STORAGE")))
+		switch mediaStorageKind {
 		case "gcs":
 			bucket := strings.TrimSpace(os.Getenv("GCS_MEDIA_BUCKET"))
 			if bucket == "" {
-				slog.Warn("GCS_MEDIA_BUCKET not set; upload disabled")
-			} else {
-				publicBaseURL := strings.TrimSpace(os.Getenv("GCS_PUBLIC_BASE_URL"))
-				gcs, err := media.NewGCSStorage(ctxBg, bucket, publicBaseURL)
-				if err != nil {
-					slog.Warn("GCS storage disabled", "err", err)
-				} else {
-					defer func() { _ = gcs.Close() }()
-					mediaStorage = gcs
-					slog.Info("media storage", "provider", "gcs", "bucket", bucket)
-				}
+				slog.Error("media storage initialization failed", "storage", "gcs", "missing_env", "GCS_MEDIA_BUCKET")
+				return 1
 			}
+			publicBaseURL := strings.TrimSpace(os.Getenv("GCS_PUBLIC_BASE_URL"))
+			gcs, err := media.NewGCSStorage(ctxBg, bucket, publicBaseURL)
+			if err != nil {
+				slog.Error("media storage initialization failed", "storage", "gcs", "bucket", bucket, "err", err)
+				return 1
+			}
+			defer func() { _ = gcs.Close() }()
+			mediaStorage = gcs
+			slog.Info("media storage", "provider", "gcs", "bucket", bucket)
 		case "r2":
 			accountID := strings.TrimSpace(os.Getenv("R2_ACCOUNT_ID"))
 			accessKeyID := strings.TrimSpace(os.Getenv("R2_ACCESS_KEY_ID"))
 			secretAccessKey := strings.TrimSpace(os.Getenv("R2_SECRET_ACCESS_KEY"))
 			bucket := strings.TrimSpace(os.Getenv("R2_BUCKET"))
 			publicBaseURL := strings.TrimSpace(os.Getenv("R2_PUBLIC_BASE_URL"))
-			if accountID == "" || accessKeyID == "" || secretAccessKey == "" || bucket == "" || publicBaseURL == "" {
-				slog.Warn("R2 env not set (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_BASE_URL); upload disabled")
-			} else {
-				r2, err := media.NewR2Storage(ctxBg, accountID, accessKeyID, secretAccessKey, bucket, publicBaseURL)
-				if err != nil {
-					slog.Warn("R2 storage disabled", "err", err)
-				} else {
-					mediaStorage = r2
-					slog.Info("media storage", "provider", "r2", "bucket", bucket)
+			var missingEnv []string
+			for _, e := range []struct{ name, value string }{
+				{"R2_ACCOUNT_ID", accountID},
+				{"R2_ACCESS_KEY_ID", accessKeyID},
+				{"R2_SECRET_ACCESS_KEY", secretAccessKey},
+				{"R2_BUCKET", bucket},
+				{"R2_PUBLIC_BASE_URL", publicBaseURL},
+			} {
+				if e.value == "" {
+					missingEnv = append(missingEnv, e.name)
 				}
 			}
-		default:
+			if len(missingEnv) > 0 {
+				slog.Error("media storage initialization failed", "storage", "r2", "missing_env", missingEnv)
+				return 1
+			}
+			r2, err := media.NewR2Storage(ctxBg, accountID, accessKeyID, secretAccessKey, bucket, publicBaseURL)
+			if err != nil {
+				slog.Error("media storage initialization failed", "storage", "r2", "bucket", bucket, "err", err)
+				return 1
+			}
+			mediaStorage = r2
+			slog.Info("media storage", "provider", "r2", "bucket", bucket)
+		case "", "local":
+			if os.Getenv("K_SERVICE") != "" {
+				slog.Error("Cloud Run requires MEDIA_STORAGE=gcs or r2")
+				return 1
+			}
 			uploadDir := envOrDefault("UPLOAD_DIR", "uploads")
 			baseURL := os.Getenv("BASE_URL")
 			local, err := media.NewLocalStorage(uploadDir, baseURL)
 			if err != nil {
-				slog.Warn("local media storage disabled", "err", err)
-			} else {
-				mediaStorage = local
-				mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(local.Dir()))))
-				slog.Info("media storage", "provider", "local", "dir", uploadDir)
+				slog.Error("media storage initialization failed", "storage", "local", "dir", uploadDir, "err", err)
+				return 1
 			}
+			mediaStorage = local
+			mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(local.Dir()))))
+			slog.Info("media storage", "provider", "local", "dir", uploadDir)
+		default:
+			slog.Error("unknown MEDIA_STORAGE", "value", mediaStorageKind)
+			return 1
 		}
-		if mediaStorage != nil {
-			mux.Handle("/upload", uploadhandler.NewHandler(mediaStorage, adminKey, sessionStore))
-			slog.Info("upload handler registered at /upload")
-		}
+		mux.Handle("/upload", uploadhandler.NewHandler(mediaStorage, adminKey, sessionStore))
+		ready = true
 	} else {
 		slog.Warn("DATABASE_DSN not set; RPC handlers not registered")
 	}
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	server := newHTTPServer(addr, mux)
+	go func() {
+		slog.Info("listening", "addr", addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("server error", "err", err)
+			os.Exit(1)
+		}
+	}()
 	<-quit
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -184,6 +200,32 @@ func main() {
 
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("graceful shutdown failed", "err", err)
+	}
+	return 0
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	allowedOrigins := strings.Split(envOrDefault("CORS_ALLOWED_ORIGINS", "https://tattsum.com,http://localhost:3000"), ",")
+	for i := range allowedOrigins {
+		allowedOrigins[i] = strings.TrimSpace(allowedOrigins[i])
+	}
+	corsHandler := cors.New(cors.Options{
+		AllowedOrigins:   allowedOrigins,
+		AllowedMethods:   connectcors.AllowedMethods(),
+		AllowedHeaders:   append(connectcors.AllowedHeaders(), "Authorization", "X-Admin-Key", "X-AI-Provider"),
+		ExposedHeaders:   connectcors.ExposedHeaders(),
+		MaxAge:           7200,
+		AllowCredentials: true,
+	}).Handler(securityHeaders(handler))
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	// ReadTimeout は /upload の 100 MiB 動画の受信を途中で切るため設定しない。
+	return &http.Server{
+		Protocols:         protocols,
+		Addr:              addr,
+		Handler:           requestLog(corsHandler),
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 }
 

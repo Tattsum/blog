@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 type Props = {
   title: string;
@@ -117,12 +117,13 @@ function IconBluesky({ size = 18 }: { size?: number }) {
   );
 }
 
+const subscribeOrigin = () => () => {};
+
 export function ShareBar({ title, path }: Props) {
-  const [mounted, setMounted] = useState(false);
+  const origin = useSyncExternalStore(subscribeOrigin, () => window.location.origin, () => "");
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
 
-  useEffect(() => setMounted(true), []);
   useEffect(() => {
     if (!copied) return;
     const t = window.setTimeout(() => setCopied(false), 1500);
@@ -135,10 +136,9 @@ export function ShareBar({ title, path }: Props) {
   }, [copyError]);
 
   const url = useMemo(() => {
-    if (!mounted) return "";
-    const origin = window.location.origin;
+    if (!origin) return "";
     return new URL(path, origin).toString();
-  }, [mounted, path]);
+  }, [origin, path]);
 
   const shareText = useMemo(() => {
     const t = title.trim();
@@ -146,7 +146,6 @@ export function ShareBar({ title, path }: Props) {
   }, [title]);
 
   const canShare = useMemo(() => {
-    if (!mounted) return false;
     if (typeof navigator === "undefined") return false;
     if (!navigator.share) return false;
     if (!url) return false;
@@ -157,7 +156,7 @@ export function ShareBar({ title, path }: Props) {
       // navigator.canShare の引数仕様が環境差でズレるケースに備える
       return true;
     }
-  }, [mounted, url]);
+  }, [url]);
 
   async function handleShare() {
     if (!url) return;
@@ -206,7 +205,7 @@ export function ShareBar({ title, path }: Props) {
     return q.toString();
   }, [shareText, url]);
 
-  if (!mounted) return null;
+  if (!origin) return null;
 
   return (
     <div className="share-bar" role="group" aria-label="SNS で共有">

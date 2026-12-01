@@ -99,7 +99,7 @@
 
 ### 5.2 バックエンド
 
-- **アップロード API**: 管理者認証（X-Admin-Key または Bearer セッション）必須。Multipart でファイルを受信するか、Presigned URL（S3/R2 互換）を発行してフロントから直接ストレージにアップロードする方式のいずれかを採用する。詳細は実装時に決める。
+- アップロードには `POST /upload` を使う。管理画面が multipart の `file` を送り、API がストレージに保存する。認証には管理キーまたは Bearer セッションを使う。
 - **ストレージ**: [4. メディアのホスティング](#4-メディアのホスティング) に従い、**Cloudflare R2** を推奨。**R2 実装済み**（`MEDIA_STORAGE=r2` 時）。環境変数は [5.5 本番環境（Cloud Run 等）での注意](#55-本番環境cloud-run-等での注意) を参照。GCS を選ぶ場合は Go の GCS クライアントでアップロードする（`MEDIA_STORAGE=gcs`）。
 - **レスポンス**: アップロード成功後、**公開 URL**（サムネイル・本文でそのまま参照できる URL）を返す。R2 の場合はパブリックアクセス用バケットまたはカスタムドメインの URL を返す。
 
@@ -112,11 +112,12 @@
 ### 5.4 セキュリティ・制約
 
 - **認証**: アップロード API は管理者のみ利用可能とする（既存の X-Admin-Key または Bearer セッションで保護）。
-- **ファイル種別**: 画像（JPEG / PNG / GIF / WebP 等）・動画（MP4 / WebM 等）に限定する。MIME タイプと拡張子の両方を検証する。
-- **ファイルサイズ**: 上限を設ける（例: 画像 10MB、動画 100MB）。詳細は実装時に決める。
+- JPEG、PNG、GIF、WebP を各 10 MiB まで、MP4、WebM を各 100 MiB まで受け付ける。ファイル種別は multipart の Content-Type で判定する。
 - **ストレージの公開範囲**: アップロードしたオブジェクトは読者が参照するため、バケットの読み取りは公開（または署名付き URL で配信する方式）とする。書き込みはバックエンドのみに限定する。
 
 ### 5.5 本番環境（Cloud Run 等）での注意
+
+- Cloud Run は HTTP/2 でリクエストをコンテナに渡す。Cloudflare 経由ではゾーンの上限が multipart 全体にかかる。上限が 100 MB のゾーンで 100 MiB の動画を扱う場合は、フロントのビルド時に `NEXT_PUBLIC_UPLOAD_URL=https://<Cloud Run のホスト>/upload` を指定する。API の `CORS_ALLOWED_ORIGINS` に管理画面のオリジンを含める。[Cloud Run の上限](https://docs.cloud.google.com/run/quotas)・[Cloudflare の上限](https://developers.cloudflare.com/workers/platform/limits/)
 
 - **ローカルストレージ（`UPLOAD_DIR`）はコンテナ内の一時ディスクに保存される**ため、Cloud Run のインスタンス再起動・スケールダウン・再デプロイで **ファイルが消えます**。その結果、`https://<backend>/uploads/xxx.png` のような URL は 404 になり、画像が壊れて表示されます。
 - **本番では GCS または R2 を使うこと**:
@@ -143,8 +144,8 @@
   - バックエンド: ドメイン・converter・validation・repository・PostServer で Create/Update/Get/List/Search 対応。URL 検証（http/https・最大 1024 文字）
   - フロント: 管理画面の新規・編集にサムネイル URL 入力欄。一覧・詳細・検索・タグ別一覧で `thumbnail_url` があれば表示。管理一覧で 48x48 サムネイル表示
 - **Phase 2（完了）**: アップローダー
-  - バックエンド: `POST /upload`（multipart `file`）。管理者認証（X-Admin-Key または Bearer セッション）必須。`MediaStorage` 抽象化、ローカル（`UPLOAD_DIR`・任意で `BASE_URL`）と GCS（`MEDIA_STORAGE=gcs`・`GCS_MEDIA_BUCKET`）実装。MIME・拡張子・サイズ検証（画像 10MB・動画 100MB）。成功時 `{"url": "..."}` を返す。ローカル時は `/uploads/` を静的配信
-  - フロント: 管理画面の記事新規・編集で「ファイルを選択してアップロード」（サムネイル用）と「画像・動画をアップロードして挿入」（本文用。`![画像](url)` をカーソル位置に挿入）。`uploadMedia()`（admin-api.ts）で X-Admin-Key または Bearer を付与して送信
+  - API は `POST /upload` で multipart の `file` を受け付け、保存先の公開 URL を返す。Cloud Run では GCS または R2 を使う。ローカル開発時は `UPLOAD_DIR` に保存し、`/uploads/` から配信できる。
+  - 管理画面は画像を `![画像](url)`、動画を `[動画](url)` として本文に挿入する。アップロード中も本文を編集できる。
   - 詳細: [api-specification.md](api-specification.md) の「メディアアップロード（POST /upload）」
 - **Phase 3（完了）**: 動画埋め込み
   - 記事詳細（`/posts/[slug]`）で本文 Markdown を `MarkdownBody` コンポーネントでレンダリング。リンクの `href` が埋め込み許可 URL のとき iframe で表示。

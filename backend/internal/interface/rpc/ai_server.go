@@ -60,12 +60,15 @@ func (s *AIServer) pickGenerator(h map[string][]string) (provider string, gen ai
 }
 
 func (s *AIServer) Summarize(ctx context.Context, req *connect.Request[blogv1.SummarizeRequest]) (*connect.Response[blogv1.SummarizeResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	text := strings.TrimSpace(req.Msg.GetText())
 	if text == "" {
 		return connect.NewResponse(&blogv1.SummarizeResponse{Summary: ""}), nil
+	}
+	if utf8.RuneCountInString(text) > maxAIInputRunes {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errAIInputTooLong)
 	}
 	maxSentences := req.Msg.GetMaxSentences()
 	if maxSentences <= 0 || maxSentences > 10 {
@@ -91,11 +94,14 @@ func (s *AIServer) Summarize(ctx context.Context, req *connect.Request[blogv1.Su
 }
 
 func (s *AIServer) DraftSupport(ctx context.Context, req *connect.Request[blogv1.DraftSupportRequest]) (*connect.Response[blogv1.DraftSupportResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	prompt := strings.TrimSpace(req.Msg.GetPrompt())
 	body := req.Msg.GetCurrentBody()
+	if utf8.RuneCountInString(prompt)+utf8.RuneCountInString(body) > maxAIInputRunes {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errAIInputTooLong)
+	}
 
 	provider, gen, specified := s.pickGenerator(req.Header())
 	if specified && gen == nil {
@@ -134,18 +140,20 @@ func (s *AIServer) DraftSupport(ctx context.Context, req *connect.Request[blogv1
 	}), nil
 }
 
-const maxProofreadRunes = 100_000
+const maxAIInputRunes = 100_000
+
+var errAIInputTooLong = fmt.Errorf("入力が長すぎます（最大 %d ユニコード文字）", maxAIInputRunes)
 
 func (s *AIServer) Proofread(ctx context.Context, req *connect.Request[blogv1.ProofreadRequest]) (*connect.Response[blogv1.ProofreadResponse], error) {
-	if err := requireAdminOrSession(s.adminKey, req.Header(), s.sessionStore); err != nil {
+	if err := requireAdminOrSession(ctx, s.adminKey, req.Header(), s.sessionStore); err != nil {
 		return nil, err
 	}
 	text := strings.TrimSpace(req.Msg.GetText())
 	if text == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("text が空です"))
 	}
-	if utf8.RuneCountInString(text) > maxProofreadRunes {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("text が長すぎます（最大 %d ユニコード文字）", maxProofreadRunes))
+	if utf8.RuneCountInString(text) > maxAIInputRunes {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errAIInputTooLong)
 	}
 	provider, gen, specified := s.pickGenerator(req.Header())
 	if specified && gen == nil {
