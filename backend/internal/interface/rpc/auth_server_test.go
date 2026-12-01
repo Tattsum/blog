@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/Tattsum/blog/backend/internal/domain/user"
 	rpcpkg "github.com/Tattsum/blog/backend/internal/interface/rpc"
 	blogv1 "github.com/Tattsum/blog/gen/blog/v1"
+	"github.com/Tattsum/blog/gen/blog/v1/blogv1connect"
 )
 
 type unavailableKeysError struct{}
@@ -109,6 +111,45 @@ func TestAuthServerLoginRequiresCloudflareAccess(t *testing.T) {
 			}
 			if sessions.created != wantCreated {
 				t.Fatalf("sessions created = %d, want %d", sessions.created, wantCreated)
+			}
+		})
+	}
+}
+
+func TestLoginDuringAccessVerificationReturnsRequestCancellation(t *testing.T) {
+	tests := []struct {
+		name       string
+		newContext func(context.Context) (context.Context, context.CancelFunc)
+		wantCode   connect.Code
+	}{
+		{name: "caller canceled", newContext: context.WithCancel, wantCode: connect.CodeCanceled},
+		{
+			name: "request deadline expired",
+			newContext: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithDeadline(ctx, time.Now().Add(-time.Second))
+			},
+			wantCode: connect.CodeDeadlineExceeded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := connect.NewUnaryHandler(blogv1connect.AuthServiceLoginProcedure, func(ctx context.Context, req *connect.Request[blogv1.LoginRequest]) (*connect.Response[blogv1.LoginResponse], error) {
+				ctx, cancel := tt.newContext(ctx)
+				defer cancel()
+				access := accessVerifierFunc(func(http.Header) error {
+					cancel()
+					return ctx.Err()
+				})
+				auth := rpcpkg.NewAuthServer(&recordingUserRepository{}, &recordingSessionStore{}, time.Hour, access)
+				return auth.Login(ctx, req)
+			})
+			server := httptest.NewServer(handler)
+			t.Cleanup(server.Close)
+			client := blogv1connect.NewAuthServiceClient(server.Client(), server.URL)
+
+			_, err := client.Login(t.Context(), connect.NewRequest(&blogv1.LoginRequest{}))
+			if code := connect.CodeOf(err); code != tt.wantCode {
+				t.Fatalf("Login() error code = %v (%v), want %v", code, err, tt.wantCode)
 			}
 		})
 	}

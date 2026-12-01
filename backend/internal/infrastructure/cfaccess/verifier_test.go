@@ -222,6 +222,24 @@ func TestVerifierVerifyReportsUnavailableKeys(t *testing.T) {
 				<-r.Context().Done()
 			},
 		},
+		{
+			name: "certs endpoint disconnects before the full key set arrives",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "1024")
+				_, _ = w.Write([]byte("{"))
+			},
+		},
+		{
+			name: "certs endpoint sends headers but the key set times out",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Errorf("flush certs headers: %v", err)
+					return
+				}
+				<-r.Context().Done()
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

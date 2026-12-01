@@ -58,6 +58,9 @@ func NewAuthServer(userRepo repository.UserRepository, sessionStore SessionStore
 func (s *AuthServer) Login(ctx context.Context, req *connect.Request[blogv1.LoginRequest]) (*connect.Response[blogv1.LoginResponse], error) {
 	if s.loginAccess != nil {
 		if err := s.loginAccess.Verify(ctx, req.Header()); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			if unavailable, ok := errors.AsType[unavailableError](err); ok && unavailable.Unavailable() {
 				slog.ErrorContext(ctx, "cloudflare access keys unavailable", "err", err)
 				return nil, connect.NewError(connect.CodeUnavailable, errAccessUnavailable)

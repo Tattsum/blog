@@ -1,10 +1,11 @@
 package cfaccess
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"net"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -51,6 +52,13 @@ func (t certsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, keysUnavailableError{err: fmt.Errorf("certs endpoint returned %s", resp.Status)}
 	}
+	// go-oidc は本文の読み取りエラーを %v で包むため、渡した後では通信障害を識別できない。
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, keysUnavailableError{err: err}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
 }
 
@@ -124,9 +132,9 @@ func (v *Verifier) Verify(ctx context.Context, header http.Header) error {
 
 func signatureError(err error) error {
 	_, wrapped := errors.AsType[keysUnavailableError](err)
-	netErr, isNetErr := errors.AsType[net.Error](err)
+	urlErr, isURLErr := errors.AsType[*url.Error](err)
 	// http.Client はタイムアウト時にエラーを作り直すので、Transport で包んだ keysUnavailableError が連鎖に残らない。
-	if !wrapped && isNetErr && netErr.Timeout() {
+	if !wrapped && isURLErr && urlErr.Timeout() {
 		err = keysUnavailableError{err: err}
 	}
 	return fmt.Errorf("cfaccess: verify signature: %w", err)
