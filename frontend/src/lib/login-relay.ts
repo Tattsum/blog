@@ -18,6 +18,13 @@ function pickHeaders(source: Headers, names: readonly string[]): Headers {
   return picked;
 }
 
+const localApiOrigin = "http://localhost:8080";
+
+export function loginApiOrigin(env: { API_ORIGIN?: string; NODE_ENV?: string }): string | undefined {
+  if (env.API_ORIGIN) return env.API_ORIGIN;
+  return env.NODE_ENV === "development" ? localApiOrigin : undefined;
+}
+
 export async function relayLogin(
   request: Request,
   apiOrigin: string | undefined,

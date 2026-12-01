@@ -26,8 +26,7 @@
     }
   ],
   "vars": {
-    "NEXT_PUBLIC_API_URL": "http://localhost:8080",
-    "API_ORIGIN": "http://localhost:8080"
+    "NEXT_PUBLIC_API_URL": "http://localhost:8080"
   },
   "images": {
     "binding": "IMAGES"
@@ -38,8 +37,7 @@
   "env": {
     "production": {
       "vars": {
-        "NEXT_PUBLIC_API_URL": "https://tattsum.com/api",
-        "API_ORIGIN": "https://blog-backend-1098008862560.asia-northeast1.run.app"
+        "NEXT_PUBLIC_API_URL": "https://tattsum.com/api"
       }
     }
   }

@@ -1,12 +1,5 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { relayLogin } from "@/lib/login-relay";
-
-declare global {
-  interface CloudflareEnv {
-    API_ORIGIN?: string;
-  }
-}
+import { loginApiOrigin, relayLogin } from "@/lib/login-relay";
 
 export async function POST(request: Request): Promise<Response> {
-  return relayLogin(request, getCloudflareContext().env.API_ORIGIN);
+  return relayLogin(request, loginApiOrigin(process.env));
 }
