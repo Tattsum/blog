@@ -11,12 +11,18 @@ function subscribe(onChange: () => void) {
   };
 }
 
+export function readSessionStorage(key: string): string {
+  return window.sessionStorage.getItem(key) ?? "";
+}
+
+export function writeSessionStorage(key: string, value: string): void {
+  if (value) window.sessionStorage.setItem(key, value);
+  else window.sessionStorage.removeItem(key);
+  window.dispatchEvent(new Event("blog-session-change"));
+}
+
 export function useSessionStorage(key: string) {
-  const value = useSyncExternalStore(subscribe, () => window.sessionStorage.getItem(key) ?? "", () => "");
-  const setValue = useCallback((next: string) => {
-    if (next) window.sessionStorage.setItem(key, next);
-    else window.sessionStorage.removeItem(key);
-    window.dispatchEvent(new Event("blog-session-change"));
-  }, [key]);
+  const value = useSyncExternalStore(subscribe, () => readSessionStorage(key), () => "");
+  const setValue = useCallback((next: string) => writeSessionStorage(key, next), [key]);
   return [value, setValue] as const;
 }

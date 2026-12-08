@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/Tattsum/blog/backend/internal/domain/repository"
 	"github.com/Tattsum/blog/backend/internal/domain/user"
 	rpcpkg "github.com/Tattsum/blog/backend/internal/interface/rpc"
 	blogv1 "github.com/Tattsum/blog/gen/blog/v1"
@@ -38,16 +39,16 @@ func (r *recordingUserRepository) GetByEmail(context.Context, user.Email) (*user
 	return nil, nil
 }
 
-func (r *recordingUserRepository) VerifyCredentials(context.Context, user.Email, string) (*user.User, error) {
+func (r *recordingUserRepository) VerifyCredentials(context.Context, user.Email, string) (*repository.VerifiedCredentials, error) {
 	r.credentialChecks++
-	return &user.User{ID: "admin"}, nil
+	return &repository.VerifiedCredentials{UserID: "admin"}, nil
 }
 
 type recordingSessionStore struct {
 	created int
 }
 
-func (s *recordingSessionStore) Create(context.Context, string, time.Time) (string, error) {
+func (s *recordingSessionStore) Create(context.Context, repository.VerifiedCredentials, time.Time) (string, error) {
 	s.created++
 	return "session-token", nil
 }
@@ -55,6 +56,10 @@ func (s *recordingSessionStore) Create(context.Context, string, time.Time) (stri
 func (s *recordingSessionStore) Get(context.Context, string) (string, error) { return "", nil }
 
 func (s *recordingSessionStore) Delete(context.Context, string) error { return nil }
+
+func (s *recordingSessionStore) ChangePassword(context.Context, repository.VerifiedCredentials, string, string, time.Time) (string, error) {
+	return "", errors.New("not used")
+}
 
 func TestAuthServerLoginRequiresCloudflareAccess(t *testing.T) {
 	const accessHeader = "Cf-Access-Jwt-Assertion"
@@ -87,7 +92,7 @@ func TestAuthServerLoginRequiresCloudflareAccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			users := &recordingUserRepository{}
 			sessions := &recordingSessionStore{}
-			srv := rpcpkg.NewAuthServer(users, sessions, time.Hour, tt.access)
+			srv := rpcpkg.NewAuthServer(users, sessions, time.Hour, tt.access, nil)
 			req := connect.NewRequest(&blogv1.LoginRequest{Email: "admin@example.com", Password: "password"})
 			if tt.assertion != "" {
 				req.Header().Set(accessHeader, tt.assertion)
@@ -140,7 +145,7 @@ func TestLoginDuringAccessVerificationReturnsRequestCancellation(t *testing.T) {
 					cancel()
 					return ctx.Err()
 				})
-				auth := rpcpkg.NewAuthServer(&recordingUserRepository{}, &recordingSessionStore{}, time.Hour, access)
+				auth := rpcpkg.NewAuthServer(&recordingUserRepository{}, &recordingSessionStore{}, time.Hour, access, nil)
 				return auth.Login(ctx, req)
 			})
 			server := httptest.NewServer(handler)
@@ -153,4 +158,8 @@ func TestLoginDuringAccessVerificationReturnsRequestCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (r *recordingUserRepository) UpdateDisplayName(context.Context, string, string) (*user.User, error) {
+	return nil, nil
 }

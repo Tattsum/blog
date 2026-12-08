@@ -10,6 +10,7 @@
   --link-hover: #1d4ed8;
   --code-bg: #f1f5f9;
   --error: #dc2626;
+  --success: #15803d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,6 +25,7 @@
     --link-hover: #93c5fd;
     --code-bg: #1e293b;
     --error: #f87171;
+    --success: #4ade80;
   }
 }
 
@@ -481,6 +483,13 @@ textarea:focus-visible,
   border-bottom: 1px solid var(--border);
 }
 
+.admin-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .admin-header h1 {
   font-size: 1.25rem;
   font-weight: 700;
@@ -532,6 +541,115 @@ textarea:focus-visible,
     gap: 16px;
     margin-top: 8px;
   }
+}
+
+.admin-account-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.admin-account-button {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--foreground);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-account-button:hover {
+  background: var(--code-bg);
+}
+
+.admin-account-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 260px;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+
+.admin-account-panel[hidden] {
+  display: none;
+}
+
+.admin-account-identity {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.admin-account-name {
+  font-weight: 600;
+}
+
+.admin-account-item {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  font-size: 1rem;
+  color: var(--foreground);
+  text-align: left;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.admin-account-item:hover:not(:disabled) {
+  background: var(--code-bg);
+}
+
+a.admin-account-item:hover,
+a.admin-account-item:focus-visible {
+  color: var(--foreground);
+  text-decoration: none;
+}
+
+.admin-account-item:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.admin-settings-section {
+  margin-bottom: 24px;
+}
+
+.admin-section-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.admin-success {
+  color: var(--success);
+  margin-top: 16px;
+}
+
+.admin-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .admin-page-title {

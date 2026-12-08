@@ -17,6 +17,7 @@ import (
 	"github.com/Tattsum/blog/backend/internal/infrastructure/cfaccess"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/media"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/mysql"
+	"github.com/Tattsum/blog/backend/internal/infrastructure/pwnedpasswords"
 	"github.com/Tattsum/blog/backend/internal/infrastructure/vertexai"
 	"github.com/Tattsum/blog/backend/internal/interface/rpc"
 	uploadhandler "github.com/Tattsum/blog/backend/internal/interface/upload"
@@ -115,7 +116,7 @@ func run() int {
 		postPath, postHandler := blogv1connect.NewPostServiceHandler(rpc.NewPostServer(postRepo, adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
 		tagPath, tagHandler := blogv1connect.NewTagServiceHandler(rpc.NewTagServer(tagRepo, adminKey, sessionStore), rpcReadLimit)
 		aiPath, aiHandler := blogv1connect.NewAIServiceHandler(rpc.NewAIServer(adminKey, sessionStore, provider, geminiGen, claudeGen), rpcReadLimit)
-		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour, loginAccess), rpcReadLimit)
+		authPath, authHandler := blogv1connect.NewAuthServiceHandler(rpc.NewAuthServer(userRepo, sessionStore, 24*time.Hour, loginAccess, pwnedpasswords.NewDefault()), rpcReadLimit)
 
 		mux.Handle(postPath, postHandler)
 		mux.Handle(tagPath, tagHandler)

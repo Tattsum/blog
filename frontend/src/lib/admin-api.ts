@@ -29,6 +29,18 @@ export function getLoginClient() {
   );
 }
 
+/** パスワード変更用。Access の JWT 検証を通すため /admin 配下の中継へ送り、セッションは Authorization で渡す */
+export function getPasswordChangeClient(sessionToken: string) {
+  const interceptor: Interceptor = (next) => async (req) => {
+    req.header.set("Authorization", `Bearer ${sessionToken}`);
+    return await next(req);
+  };
+  return createClient(
+    AuthService,
+    createConnectTransport({ baseUrl: "/admin/api", interceptors: [interceptor], fetch: edgeSafeFetch })
+  );
+}
+
 /** Bearer トークンで管理者 API を呼ぶトランスポート */
 function createBearerTransport(sessionToken: string) {
   const interceptor: Interceptor = (next) => async (req) => {

@@ -62,6 +62,7 @@ API は `blog_api`、CI のマイグレーションは `migrate` を使います
    ```sql
    CREATE ROLE IF NOT EXISTS 'blog_api_dml'@'%';
    GRANT SELECT ON blog.users TO 'blog_api_dml'@'%';
+   GRANT UPDATE (display_name, password_hash) ON blog.users TO 'blog_api_dml'@'%';
    GRANT SELECT, INSERT, UPDATE, DELETE ON blog.posts TO 'blog_api_dml'@'%';
    GRANT SELECT, INSERT, DELETE ON blog.tags TO 'blog_api_dml'@'%';
    GRANT SELECT, INSERT, DELETE ON blog.post_tags TO 'blog_api_dml'@'%';
@@ -70,6 +71,8 @@ API は `blog_api`、CI のマイグレーションは `migrate` を使います
    ```
 
    DB 名に `db_name` を指定した環境では `blog` をその名前に置き換えます。`seed` は管理者を作成する作業なので、`users` への追加権限がある保守用アカウントで実行します。
+
+   すでに `blog_api_dml` がある既存環境（本番を含む）では、アカウント設定（表示名の保存とパスワード変更）を含む API をデプロイする前に、DB 管理者が `GRANT UPDATE (display_name, password_hash) ON blog.users TO 'blog_api_dml'@'%';` だけを実行します。実行するまでは、表示名の保存とパスワード変更が権限不足で失敗します。その場合もパスワードと既存のセッションは維持されます。`/ready` は DB への接続だけを見るので、この不足は検知できません。`activate_all_roles_on_login` が OFF でも、`blog_api` の既定ロール（手順 6 の `SET DEFAULT ROLE`）が設定済みなら、ロールへの GRANT は接続済みのセッションにもすぐ効くので、API の再起動は要りません。`updated_at` は `ON UPDATE CURRENT_TIMESTAMP(6)` で自動更新され、列単位の GRANT に含めなくても更新できます（どちらも MySQL 8.0.46 で確認）。反映後は `SHOW GRANTS FOR 'blog_api'@'%' USING 'blog_api_dml'@'%';` で確かめます。
 5. R2 を利用中なら既存の `r2_*` 変数を使います。Terraform はアクセスキー ID と秘密鍵を Secret Manager に保存し、Cloud Run にはシークレットのバージョンを渡します。同名のシークレットを別の構成で管理している場合は、所有者を確認して取り込みます。
 6. `terraform apply -target=google_sql_user.blog_api` で API ユーザーを作成します。DB 管理者が `SET DEFAULT ROLE 'blog_api_dml'@'%' TO 'blog_api'@'%';` を実行し、`SHOW GRANTS FOR 'blog_api'@'%' USING 'blog_api_dml'@'%';` で API が必要とする権限を確認します。
 7. `terraform plan` で SQL インスタンスと既存ユーザーの削除・置換が含まれないことを確認し、`terraform apply` します。Cloud Run は `blog_api` の DSN と起動プローブ `/ready` を使い、コンテナ向け接続が HTTP/2（h2c）になります。旧 `DATABASE_DSN` バージョンは Secret Manager に残り、Terraform の管理から外れます。新規サービスの `cloud_run_image` にも `/ready` と h2c に対応した版を指定します。

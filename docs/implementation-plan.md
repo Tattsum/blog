@@ -66,10 +66,10 @@
 - **サービスごとの実装状況**
   - PostService: ListPosts / GetPost（公開のみ／draft 一覧は要認証）、CreatePost / UpdatePost / DeletePost / SearchPosts / PublishPost 実装済み（作成・更新・削除・公開は X-Admin-Key 必須）。
   - TagService: ListTags / CreateTag / DeleteTag 実装済み（Create/Delete は X-Admin-Key 必須）。
-  - AuthService は Login / Logout / GetMe を提供する。パスワードは bcrypt で検証し、セッションは MySQL で共有する。AIService の設定はフェーズ 3 を参照。
+  - AuthService は Login / Logout / GetMe / UpdateProfile / ChangePassword を提供する。パスワードは bcrypt で検証し、セッションは MySQL で共有する。UpdateProfile は表示名を更新し、ChangePassword は新しいパスワードを漏えいリストと照合して全セッションを入れ替える（Cloud Run から `api.pwnedpasswords.com` へ通信する）。AIService の設定はフェーズ 3 を参照。
 - **今後の作業**
   - 管理画面を AuthService（ログイン・セッション）ベースに切り替え（バックエンドは実装済み。フロントは X-Admin-Key と併存可）。
-  - **エラーハンドリングの共通化（実施）**: `rpc.MapHandlerError` で repo 由来の err を `CodeInternal`＋汎用メッセージに正規化。AuthServer（Login/GetMe）、PostServer、TagServer の repo 呼び出し失敗時はすべて MapHandlerError 経由に統一済み。
+  - **エラーハンドリングの共通化（実施）**: `rpc.MapHandlerError` で repo 由来の err を `CodeInternal`＋汎用メッセージに正規化。AuthServer（Login/Logout/GetMe/UpdateProfile/ChangePassword）、PostServer、TagServer の repo 呼び出し失敗時はすべて MapHandlerError 経由に統一済み。
   - サービス層のユニットテスト・ハンドラの E2E テスト。
 
 ---
@@ -87,7 +87,9 @@
   - `/admin`: 管理者ログイン（メール・パスワードで AuthService.Login）または API キー入力。セッショントークンは sessionStorage に保存し、Bearer で Post/Tag/AI API を呼び出し。バックエンドは X-Admin-Key または有効な Bearer セッションのいずれかで管理者を許可。
   - `/admin/posts`: 記事一覧（下書き/公開フィルタ）。
   - `/admin/posts/new`: 新規記事作成（CreatePost）。
-  - `/admin/posts/[id]/edit`: 記事編集、公開/下書き、削除。ログアウトボタンあり（AuthService.Logout + セッション削除）。
+  - `/admin/posts/[id]/edit`: 記事編集、公開/下書き、削除。
+  - `/admin/settings`: アカウント設定。基本情報（表示名の変更、AuthService.UpdateProfile）とパスワード変更（AuthService.ChangePassword）。
+  - ヘッダー右上のアカウントメニュー（`AccountMenu`）から設定ページへ移動でき、ログアウト（AuthService.Logout + セッション削除）もここから行う。
   - 共通ヘッダーに「管理」リンクを追加。
 - **AI 連携 UI（実施済み）**
   - バックエンド: `AIService`（Summarize / DraftSupport）を connect-go で実装。**Vertex AI 連携**: `GOOGLE_CLOUD_PROJECT` が設定されていれば `google.golang.org/genai`（BackendVertexAI）で Gemini を呼び出す。未設定時は従来どおりローカル要約／プレースホルダにフォールバック。

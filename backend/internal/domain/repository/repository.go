@@ -43,11 +43,22 @@ type TagRepository interface {
 	Delete(ctx context.Context, id string) error
 }
 
+type VerifiedCredentials struct {
+	UserID       string
+	PasswordHash string
+}
+
 type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*user.User, error)
 	GetByEmail(ctx context.Context, email user.Email) (*user.User, error)
-	VerifyCredentials(ctx context.Context, email user.Email, plainPassword string) (*user.User, error)
+	VerifyCredentials(ctx context.Context, email user.Email, plainPassword string) (*VerifiedCredentials, error)
+	UpdateDisplayName(ctx context.Context, id, displayName string) (*user.User, error)
 }
+
+var (
+	ErrUserNotFound          = errors.New("user not found")
+	ErrAuthenticationExpired = errors.New("credentials or session are no longer valid")
+)
 
 type Clock interface {
 	Now() time.Time

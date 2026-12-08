@@ -115,7 +115,7 @@ flowchart TB
 - **責務**:
   - Connect プロトコルに基づく RPC ハンドラの実装。
   - 記事の CRUD、一覧・検索、タグ管理。
-  - 管理者認証・認可。
+  - 管理者認証・認可、アカウント設定（表示名の更新とパスワード変更）。パスワード変更では、Pwned Passwords の range API（`api.pwnedpasswords.com`）に SHA-1 の先頭 5 文字だけを送って漏えいを照合する。
   - Vertex AI 呼び出しのオーケストレーション（要約・下書き支援）。
 
 ### DB (Cloud SQL for MySQL)
@@ -211,7 +211,7 @@ sequenceDiagram
 ## 6. セキュリティ設計
 
 - **認証**: 管理者のみ認証を要求する。OIDC による IdP 連携またはセッション／API トークンで管理。読者向けの記事閲覧は匿名で許可する。
-- **通信**: すべて HTTPS。Connect API は Cloud Run の認証付きエンドポイントとし、必要に応じて IAM や API キーで制限する。
+- **通信**: すべて HTTPS。Connect API は Cloud Run の認証付きエンドポイントとし、必要に応じて IAM や API キーで制限する。Cloud Run からの外向きの通信先は、Vertex AI、メディアストレージ、Cloudflare Access の公開鍵、`api.pwnedpasswords.com`（パスワード変更時の漏えい照合）である。
 - **DB**: アプリ用 DB ユーザーは最小権限に限定。接続情報やパスワードは Secret Manager で管理し、Cloud Run に注入する。
 - **AI**: Vertex AI はバックエンドからのみ呼び出し、プロンプト・ユーザー入力をサニタイズし、出力は長さ・内容の検証を行う。
 

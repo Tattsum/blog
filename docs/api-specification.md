@@ -392,6 +392,63 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 
 ---
 
+#### UpdateProfile
+
+- **概要**: 認証中の管理者の表示名を更新する。メールアドレスは変更できない。
+- **認証**: `Authorization: Bearer <session_token>` が必須。`X-Admin-Key` では呼べない。
+
+| 種別 | フィールド | 型 | 必須/任意 | 説明 |
+| --- | --- | --- | --- | --- |
+| リクエスト | display_name | string | 必須 | 表示名。前後の空白を取り除いて 1〜100 文字（Unicode のコードポイント数） |
+| レスポンス | id | string | 必須 | ユーザー ID |
+| レスポンス | email | string | 必須 | メールアドレス |
+| レスポンス | display_name | string | 必須 | 更新後の表示名 |
+
+#### UpdateProfile — エラーコード
+
+| Code | 条件 |
+| --- | --- |
+| CodeUnauthenticated | セッショントークンが無い、無効、または期限切れ |
+| CodeInvalidArgument | 表示名が空、または 100 文字を超える |
+
+---
+
+#### ChangePassword
+
+- **概要**: 認証中の管理者のパスワードを変更する。
+- **認証**: 管理画面の `/admin/api/blog.v1.AuthService/ChangePassword` を経由して呼ぶ。Cloudflare Access の JWT（`Cf-Access-Jwt-Assertion`）と `Authorization: Bearer <session_token>` の両方が必要で、`X-Admin-Key` では呼べない。Access の JWT は Login と同じく、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定した環境でだけ検証する。詳細は [Cloudflare Access による管理画面の保護](cloudflare-access.md) を参照。
+- **新しいパスワードの規則**: 15 文字以上（Unicode のコードポイント数）、72 バイト以下（bcrypt の制約。切り詰めずにエラーにする）。文字種の指定はない。
+- **漏えい照合**: 新しいパスワードを [Pwned Passwords](https://haveibeenpwned.com/API/v3#PwnedPasswords) の range API（`api.pwnedpasswords.com`）で照合する。送るのは SHA-1 の先頭 5 文字だけで、パスワードそのものは送らない。漏えいが 1 件でも見つかれば拒否する。照合できないとき（接続できない、応答が 200 以外、5 秒以内に応答が無い）は変更せずに `CodeUnavailable` を返す。
+- **成功時の挙動**: パスワードの更新、既存の全セッションの失効、新しいセッションの発行を同じトランザクションで確定する。ほかの端末のセッションは無効になる。クライアントは返されたトークンに差し替える。変更とログインが重なった場合も、旧パスワードで認証したセッションは変更後に利用できない。
+
+処理は次の順に進み、先に失敗した段階のエラーを返す。
+
+1. Access の JWT の検証
+2. セッションからのユーザーの特定
+3. 入力の空チェック
+4. 新しいパスワードの規則
+5. 現在のパスワードの照合
+6. 漏えい照合
+7. 現在のパスワードと要求元セッションが引き続き有効であることを確かめ、パスワードの更新と全セッションの入れ替えを確定する
+
+| 種別 | フィールド | 型 | 必須/任意 | 説明 |
+| --- | --- | --- | --- | --- |
+| リクエスト | current_password | string | 必須 | 現在のパスワード |
+| リクエスト | new_password | string | 必須 | 新しいパスワード |
+| レスポンス | session_token | string | 必須 | 新しいセッション識別子 |
+| レスポンス | expires_at | string | 必須 | 有効期限（RFC3339） |
+
+#### ChangePassword — エラーコード
+
+| Code | 条件 |
+| --- | --- |
+| CodePermissionDenied | Cloudflare Access の検証が有効で、Access の JWT が無いか無効 |
+| CodeUnauthenticated | セッショントークンが無い、無効、または期限切れ |
+| CodeUnavailable | Access の公開鍵を取得できない、または漏えい照合ができない（どちらもパスワードは変更しない） |
+| CodeInvalidArgument | 入力が空、新しいパスワードが規則に合わない、現在のパスワードが違う、または漏えいが見つかった（理由は固定の日本語文で返す） |
+
+---
+
 ### AIService
 
 各メソッドは管理者認証を要求する。認証情報がない場合や無効な場合は `CodePermissionDenied`。指定した AI プロバイダが利用できない場合と、Vertex AI のモデル利用権限がない場合は `CodeFailedPrecondition`。その他のモデル呼び出しエラーは、内部の詳細を含めず `CodeInternal` を返す。
@@ -478,7 +535,7 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 
 - 読者は認証なしで公開記事の一覧・詳細・検索とタグ一覧を取得できる。
 - 管理用の記事・タグ・AI の RPC とアップロードには、`X-Admin-Key` または `Authorization: Bearer <session_token>` を送る。Cloudflare Access の検証を有効にした環境では `X-Admin-Key` は受け付けず、セッショントークンだけが使える。
-- Login はメールとパスワードを検証し、24 時間有効なトークンを発行する。Cloudflare Access の検証を有効にした環境では、Access の JWT が無い Login をメールとパスワードの照合より前に拒否する。各 API インスタンスは同じ MySQL のセッションテーブルを参照し、トークンはハッシュで保存する。GetMe は Bearer トークンを要求する。Logout も Bearer トークンで対象セッションを指定する。
+- Login はメールとパスワードを検証し、24 時間有効なトークンを発行する。Cloudflare Access の検証を有効にした環境では、Access の JWT が無い Login をメールとパスワードの照合より前に拒否する。各 API インスタンスは同じ MySQL のセッションテーブルを参照し、トークンはハッシュで保存する。GetMe と UpdateProfile は Bearer トークンを要求する。ChangePassword は Bearer トークンに加えて、Access の検証を有効にした環境では Access の JWT も要求し、成功すると全セッションを入れ替える。Logout も Bearer トークンで対象セッションを指定する。
 
 ### エラーハンドリングの共通ルール
 

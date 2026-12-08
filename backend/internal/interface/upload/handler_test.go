@@ -16,6 +16,7 @@ import (
 	"time"
 
 	uploadapp "github.com/Tattsum/blog/backend/internal/application/upload"
+	"github.com/Tattsum/blog/backend/internal/domain/repository"
 	"github.com/Tattsum/blog/backend/internal/interface/upload"
 )
 
@@ -47,12 +48,16 @@ type fakeSessionStore struct {
 	err error
 }
 
-func (f fakeSessionStore) Create(context.Context, string, time.Time) (string, error) {
+func (f fakeSessionStore) Create(context.Context, repository.VerifiedCredentials, time.Time) (string, error) {
 	return "", errors.New("not used")
 }
 
 func (f fakeSessionStore) Get(context.Context, string) (string, error) {
 	return "", f.err
+}
+
+func (f fakeSessionStore) ChangePassword(context.Context, repository.VerifiedCredentials, string, string, time.Time) (string, error) {
+	return "", errors.New("not used")
 }
 
 func (f fakeSessionStore) Delete(context.Context, string) error {
