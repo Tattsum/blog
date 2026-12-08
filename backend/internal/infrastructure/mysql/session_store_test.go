@@ -72,7 +72,8 @@ func TestSessionAcrossInstances(t *testing.T) {
 	if _, err := first.GetMe(ctx, me); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("revoked session: %v", err)
 	}
-	expired, err := secondStore.Create(ctx, id, time.Now().Add(-time.Minute))
+	credentials := verifyTestCredentials(t, mysql.NewUserRepository(db), email, "test-password")
+	expired, err := secondStore.Create(ctx, credentials, time.Now().Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,29 +115,55 @@ func insertTestUser(t *testing.T, db *sql.DB, password string) (id, email string
 	return id, email
 }
 
-func TestDeleteAllForUserKeepsOtherUsersSessions(t *testing.T) {
+func verifyTestCredentials(t *testing.T, repo *mysql.UserRepository, email, password string) repository.VerifiedCredentials {
+	t.Helper()
+	verified, err := repo.VerifyCredentials(t.Context(), user.Email(email), password)
+	if err != nil || verified == nil {
+		t.Fatalf("VerifyCredentials returned no credentials: %v", err)
+	}
+	return *verified
+}
+
+func TestPasswordChangeRotatesOnlyTheUsersSessionsAndRejectsStaleCredentials(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()
 	store := mysql.NewSessionStore(db)
-	target, _ := insertTestUser(t, db, "test-password")
-	other, _ := insertTestUser(t, db, "test-password")
+	repo := mysql.NewUserRepository(db)
+	target, email := insertTestUser(t, db, "test-password")
+	other, otherEmail := insertTestUser(t, db, "test-password")
+	credentials := verifyTestCredentials(t, repo, email, "test-password")
+	otherCredentials := verifyTestCredentials(t, repo, otherEmail, "test-password")
+	expiresAt := time.Now().Add(time.Hour)
 	targetTokens := make([]string, 2)
 	for i := range targetTokens {
-		token, err := store.Create(ctx, target, time.Now().Add(time.Hour))
+		token, err := store.Create(ctx, credentials, expiresAt)
 		if err != nil {
 			t.Fatal(err)
 		}
 		targetTokens[i] = token
 	}
-	otherToken, err := store.Create(ctx, other, time.Now().Add(time.Hour))
+	otherToken, err := store.Create(ctx, otherCredentials, expiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := store.DeleteAllForUser(ctx, target); err != nil {
+	newToken, err := store.ChangePassword(ctx, credentials, targetTokens[0], "new-password-for-test", expiresAt)
+	if err != nil {
 		t.Fatal(err)
 	}
-
+	if _, err := store.Create(ctx, credentials, expiresAt); !errors.Is(err, repository.ErrAuthenticationExpired) {
+		t.Fatalf("session creation with credentials verified before the change: %v", err)
+	}
+	if _, err := store.ChangePassword(ctx, credentials, targetTokens[1], "second-password-for-test", expiresAt); !errors.Is(err, repository.ErrAuthenticationExpired) {
+		t.Fatalf("password change with stale credentials: %v", err)
+	}
+	if userID, err := store.Get(ctx, newToken); err != nil || userID != target {
+		t.Fatalf("new session: user=%q err=%v", userID, err)
+	}
+	verifyTestCredentials(t, repo, email, "new-password-for-test")
+	if verified, err := repo.VerifyCredentials(ctx, user.Email(email), "test-password"); err != nil || verified != nil {
+		t.Fatalf("old password accepted or lookup failed: %v", err)
+	}
 	for _, token := range targetTokens {
 		if userID, err := store.Get(ctx, token); err != nil || userID != "" {
 			t.Fatalf("target session survived: user=%q err=%v", userID, err)
@@ -147,11 +174,68 @@ func TestDeleteAllForUserKeepsOtherUsersSessions(t *testing.T) {
 	}
 }
 
+func TestPasswordChangeRollsBackIfTheReplacementSessionCannotBeIssued(t *testing.T) {
+	db := openTestDB(t)
+	db.SetMaxOpenConns(1)
+	ctx := t.Context()
+	if _, err := db.ExecContext(ctx, "SET SESSION sql_mode = 'STRICT_ALL_TABLES'"); err != nil {
+		t.Fatal(err)
+	}
+	store := mysql.NewSessionStore(db)
+	repo := mysql.NewUserRepository(db)
+	id, email := insertTestUser(t, db, "test-password")
+	credentials := verifyTestCredentials(t, repo, email, "test-password")
+	token, err := store.Create(ctx, credentials, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outsideDATETIMERange := time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := store.ChangePassword(ctx, credentials, token, "new-password-for-test", outsideDATETIMERange); err == nil {
+		t.Fatal("password change succeeded despite invalid replacement session expiry")
+	}
+
+	verifyTestCredentials(t, repo, email, "test-password")
+	if userID, err := store.Get(ctx, token); err != nil || userID != id {
+		t.Fatalf("original session: user=%q err=%v", userID, err)
+	}
+}
+
+func TestPasswordChangeRollsBackWhenTheCurrentSessionWasRevoked(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	store := mysql.NewSessionStore(db)
+	repo := mysql.NewUserRepository(db)
+	id, email := insertTestUser(t, db, "test-password")
+	credentials := verifyTestCredentials(t, repo, email, "test-password")
+	expiresAt := time.Now().Add(time.Hour)
+	current, err := store.Create(ctx, credentials, expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Create(ctx, credentials, expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.ChangePassword(ctx, credentials, current, "new-password-for-test", expiresAt); !errors.Is(err, repository.ErrAuthenticationExpired) {
+		t.Fatalf("change after logout: %v", err)
+	}
+
+	verifyTestCredentials(t, repo, email, "test-password")
+	if userID, err := store.Get(ctx, other); err != nil || userID != id {
+		t.Fatalf("other session: user=%q err=%v", userID, err)
+	}
+}
+
 func TestUserRepositoryUpdates(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()
 	repo := mysql.NewUserRepository(db)
-	id, email := insertTestUser(t, db, "old-password-for-test")
+	id, _ := insertTestUser(t, db, "old-password-for-test")
 
 	updated, err := repo.UpdateDisplayName(ctx, id, "新しい表示名")
 	if err != nil || updated.DisplayName != "新しい表示名" || updated.ID != id {
@@ -161,21 +245,8 @@ func TestUserRepositoryUpdates(t *testing.T) {
 		t.Fatalf("GetByID() = %+v, %v", got, err)
 	}
 
-	if err := repo.UpdatePassword(ctx, id, "new-password-for-test"); err != nil {
-		t.Fatal(err)
-	}
-	if u, err := repo.VerifyCredentials(ctx, user.Email(email), "new-password-for-test"); err != nil || u == nil {
-		t.Fatalf("new password rejected: %v, %v", u, err)
-	}
-	if u, err := repo.VerifyCredentials(ctx, user.Email(email), "old-password-for-test"); err != nil || u != nil {
-		t.Fatalf("old password still accepted: %v, %v", u, err)
-	}
-
 	missing := uuid.NewString()
 	if _, err := repo.UpdateDisplayName(ctx, missing, "x"); !errors.Is(err, repository.ErrUserNotFound) {
 		t.Fatalf("UpdateDisplayName(missing) = %v", err)
-	}
-	if err := repo.UpdatePassword(ctx, missing, "new-password-for-test"); !errors.Is(err, repository.ErrUserNotFound) {
-		t.Fatalf("UpdatePassword(missing) = %v", err)
 	}
 }

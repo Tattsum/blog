@@ -50,27 +50,22 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email user.Email) (*use
 	return &u, nil
 }
 
-func (r *UserRepository) VerifyCredentials(ctx context.Context, email user.Email, plainPassword string) (*user.User, error) {
-	var u user.User
-	var emailStr string
-	var passwordHash []byte
-	err := r.db.QueryRowContext(ctx, `SELECT id, email, display_name, password_hash FROM users WHERE email = ?`, email.String()).Scan(
-		&u.ID, &emailStr, &u.DisplayName, &passwordHash,
-	)
+func (r *UserRepository) VerifyCredentials(ctx context.Context, email user.Email, plainPassword string) (*repository.VerifiedCredentials, error) {
+	var credentials repository.VerifiedCredentials
+	err := r.db.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE email = ?`, email.String()).Scan(&credentials.UserID, &credentials.PasswordHash)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
-	if err := bcrypt.CompareHashAndPassword(passwordHash, []byte(plainPassword)); err != nil {
+	if err := bcrypt.CompareHashAndPassword([]byte(credentials.PasswordHash), []byte(plainPassword)); err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	u.Email = user.Email(emailStr)
-	return &u, nil
+	return &credentials, nil
 }
 
 func (r *UserRepository) UpdateDisplayName(ctx context.Context, id, displayName string) (*user.User, error) {
@@ -85,23 +80,4 @@ func (r *UserRepository) UpdateDisplayName(ctx context.Context, id, displayName 
 		return nil, repository.ErrUserNotFound
 	}
 	return u, nil
-}
-
-func (r *UserRepository) UpdatePassword(ctx context.Context, id, plainPassword string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(plainPassword), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	res, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return repository.ErrUserNotFound
-	}
-	return nil
 }

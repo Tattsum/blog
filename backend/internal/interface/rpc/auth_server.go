@@ -112,15 +112,18 @@ func (s *AuthServer) Login(ctx context.Context, req *connect.Request[blogv1.Logi
 	if email == "" || password == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errMissingCredentials)
 	}
-	u, err := s.userRepo.VerifyCredentials(ctx, user.Email(email), password)
+	verified, err := s.userRepo.VerifyCredentials(ctx, user.Email(email), password)
 	if err != nil {
 		return nil, MapHandlerError(err)
 	}
-	if u == nil {
+	if verified == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidCredentials)
 	}
 	expiresAt := time.Now().Add(s.sessionDuration)
-	token, err := s.sessionStore.Create(ctx, u.ID, expiresAt)
+	token, err := s.sessionStore.Create(ctx, *verified, expiresAt)
+	if errors.Is(err, repository.ErrAuthenticationExpired) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidCredentials)
+	}
 	if err != nil {
 		return nil, MapHandlerError(err)
 	}
@@ -216,7 +219,7 @@ func (s *AuthServer) ChangePassword(ctx context.Context, req *connect.Request[bl
 	if err != nil {
 		return nil, MapHandlerError(err)
 	}
-	if verified == nil {
+	if verified == nil || verified.UserID != userID {
 		return nil, passwordChangeRejected(ctx, userID, "wrong_current_password", errWrongCurrentPassword)
 	}
 	breached, err := s.breachChecker.IsPwned(ctx, newPassword)
@@ -233,18 +236,11 @@ func (s *AuthServer) ChangePassword(ctx context.Context, req *connect.Request[bl
 	if breached {
 		return nil, passwordChangeRejected(ctx, userID, "breached_password", errPasswordBreached)
 	}
-	// ハッシュ更新を先にすると、途中で失敗したとき旧セッションが新パスワードの後も生き残る。
-	if err := s.sessionStore.DeleteAllForUser(ctx, userID); err != nil {
-		return nil, MapHandlerError(err)
-	}
-	if err := s.userRepo.UpdatePassword(ctx, userID, newPassword); err != nil {
-		if errors.Is(err, repository.ErrUserNotFound) {
-			return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidOrExpiredSession)
-		}
-		return nil, MapHandlerError(err)
-	}
 	expiresAt := time.Now().Add(s.sessionDuration)
-	token, err := s.sessionStore.Create(ctx, userID, expiresAt)
+	token, err := s.sessionStore.ChangePassword(ctx, *verified, bearerToken(req.Header()), newPassword, expiresAt)
+	if errors.Is(err, repository.ErrAuthenticationExpired) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidOrExpiredSession)
+	}
 	if err != nil {
 		return nil, MapHandlerError(err)
 	}

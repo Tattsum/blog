@@ -419,7 +419,7 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 - **認証**: 管理画面の `/admin/api/blog.v1.AuthService/ChangePassword` を経由して呼ぶ。Cloudflare Access の JWT（`Cf-Access-Jwt-Assertion`）と `Authorization: Bearer <session_token>` の両方が必要で、`X-Admin-Key` では呼べない。Access の JWT は Login と同じく、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定した環境でだけ検証する。詳細は [Cloudflare Access による管理画面の保護](cloudflare-access.md) を参照。
 - **新しいパスワードの規則**: 15 文字以上（Unicode のコードポイント数）、72 バイト以下（bcrypt の制約。切り詰めずにエラーにする）。文字種の指定はない。
 - **漏えい照合**: 新しいパスワードを [Pwned Passwords](https://haveibeenpwned.com/API/v3#PwnedPasswords) の range API（`api.pwnedpasswords.com`）で照合する。送るのは SHA-1 の先頭 5 文字だけで、パスワードそのものは送らない。漏えいが 1 件でも見つかれば拒否する。照合できないとき（接続できない、応答が 200 以外、5 秒以内に応答が無い）は変更せずに `CodeUnavailable` を返す。
-- **成功時の挙動**: そのユーザーの全セッションを削除してからパスワードを更新し、新しいセッションを発行して返す。ほかの端末のセッションは無効になる。クライアントは返されたトークンに差し替える。
+- **成功時の挙動**: パスワードの更新、既存の全セッションの失効、新しいセッションの発行を同じトランザクションで確定する。ほかの端末のセッションは無効になる。クライアントは返されたトークンに差し替える。変更とログインが重なった場合も、旧パスワードで認証したセッションは変更後に利用できない。
 
 処理は次の順に進み、先に失敗した段階のエラーを返す。
 
@@ -429,7 +429,7 @@ ID が空なら `CodeInvalidArgument`、管理者認証の失敗は `CodePermiss
 4. 新しいパスワードの規則
 5. 現在のパスワードの照合
 6. 漏えい照合
-7. 全セッションの削除、パスワードの更新、新しいセッションの発行
+7. 現在のパスワードと要求元セッションが引き続き有効であることを確かめ、パスワードの更新と全セッションの入れ替えを確定する
 
 | 種別 | フィールド | 型 | 必須/任意 | 説明 |
 | --- | --- | --- | --- | --- |

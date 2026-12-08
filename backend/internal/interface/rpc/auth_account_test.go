@@ -33,9 +33,7 @@ type accountFixture struct {
 	savedName      string
 	activeToken    string
 	sessionErr     error
-	deleteAllErr   error
 	updateErr      error
-	createErr      error
 	pwned          bool
 	pwnedErr       error
 	onPwnedCheck   func()
@@ -59,13 +57,13 @@ func (f *accountFixture) GetByID(context.Context, string) (*user.User, error) {
 
 func (f *accountFixture) GetByEmail(context.Context, user.Email) (*user.User, error) { return nil, nil }
 
-func (f *accountFixture) VerifyCredentials(_ context.Context, email user.Email, plain string) (*user.User, error) {
+func (f *accountFixture) VerifyCredentials(_ context.Context, email user.Email, plain string) (*repository.VerifiedCredentials, error) {
 	f.record("verify")
 	f.verifyEmail, f.verifyArg = email, plain
 	if plain != f.storedPassword {
 		return nil, nil
 	}
-	return &user.User{ID: accountUserID, Email: accountEmail}, nil
+	return &repository.VerifiedCredentials{UserID: accountUserID}, nil
 }
 
 func (f *accountFixture) UpdateDisplayName(_ context.Context, _ string, name string) (*user.User, error) {
@@ -74,21 +72,21 @@ func (f *accountFixture) UpdateDisplayName(_ context.Context, _ string, name str
 	return &user.User{ID: accountUserID, Email: accountEmail, DisplayName: name}, nil
 }
 
-func (f *accountFixture) UpdatePassword(_ context.Context, userID string, plain string) error {
-	f.recordForUser("update-password", userID)
+func (f *accountFixture) ChangePassword(_ context.Context, credentials repository.VerifiedCredentials, currentToken, plain string, _ time.Time) (string, error) {
+	f.recordForUser("change-password", credentials.UserID)
+	if currentToken != f.activeToken {
+		return "", repository.ErrAuthenticationExpired
+	}
 	if f.updateErr != nil {
-		return f.updateErr
+		return "", f.updateErr
 	}
 	f.storedPassword = plain
-	return nil
+	f.activeToken = "new-session-token"
+	return f.activeToken, nil
 }
 
-func (f *accountFixture) Create(_ context.Context, userID string, _ time.Time) (string, error) {
-	f.recordForUser("create-session", userID)
-	if f.createErr != nil {
-		return "", f.createErr
-	}
-	return "new-session-token", nil
+func (f *accountFixture) Create(context.Context, repository.VerifiedCredentials, time.Time) (string, error) {
+	return "", errors.New("not used")
 }
 
 func (f *accountFixture) Get(_ context.Context, token string) (string, error) {
@@ -102,11 +100,6 @@ func (f *accountFixture) Get(_ context.Context, token string) (string, error) {
 }
 
 func (f *accountFixture) Delete(context.Context, string) error { return nil }
-
-func (f *accountFixture) DeleteAllForUser(_ context.Context, userID string) error {
-	f.recordForUser("delete-sessions", userID)
-	return f.deleteAllErr
-}
 
 func (f *accountFixture) IsPwned(_ context.Context, password string) (bool, error) {
 	f.record("pwned-check")
@@ -194,12 +187,6 @@ func TestChangePassword(t *testing.T) {
 			wantCode: connect.CodeUnavailable, wantCalls: []string{"verify", "pwned-check"}, wantPassword: currentPassword,
 		},
 		{
-			name: "session deletion failure leaves the password unchanged", access: true, assertion: validAssertion, token: "session-token",
-			current: currentPassword, next: newPassword,
-			setup:    func(f *accountFixture) { f.deleteAllErr = errors.New("db down") },
-			wantCode: connect.CodeInternal, wantCalls: []string{"verify", "pwned-check", "delete-sessions"}, wantPassword: currentPassword,
-		},
-		{
 			name: "session lookup failure calls nothing", access: true, assertion: validAssertion, token: "session-token",
 			current: currentPassword, next: newPassword,
 			setup:    func(f *accountFixture) { f.sessionErr = errors.New("db down") },
@@ -209,30 +196,24 @@ func TestChangePassword(t *testing.T) {
 			name: "password update failure issues no session and keeps the old password", access: true, assertion: validAssertion, token: "session-token",
 			current: currentPassword, next: newPassword,
 			setup:    func(f *accountFixture) { f.updateErr = errors.New("db down") },
-			wantCode: connect.CodeInternal, wantCalls: []string{"verify", "pwned-check", "delete-sessions", "update-password"}, wantPassword: currentPassword,
+			wantCode: connect.CodeInternal, wantCalls: []string{"verify", "pwned-check", "change-password"}, wantPassword: currentPassword,
 		},
 		{
-			name: "user deleted before the update is unauthenticated", access: true, assertion: validAssertion, token: "session-token",
+			name: "a session revoked during the breach check is unauthenticated", access: true, assertion: validAssertion, token: "session-token",
 			current: currentPassword, next: newPassword,
-			setup:    func(f *accountFixture) { f.updateErr = repository.ErrUserNotFound },
-			wantCode: connect.CodeUnauthenticated, wantCalls: []string{"verify", "pwned-check", "delete-sessions", "update-password"}, wantPassword: currentPassword,
+			setup:    func(f *accountFixture) { f.onPwnedCheck = func() { f.activeToken = "" } },
+			wantCode: connect.CodeUnauthenticated, wantCalls: []string{"verify", "pwned-check", "change-password"}, wantPassword: currentPassword,
 		},
 		{
-			name: "session issue failure leaves the new password in place", access: true, assertion: validAssertion, token: "session-token",
+			name: "success changes the password and rotates the session", access: true, assertion: validAssertion, token: "session-token",
 			current: currentPassword, next: newPassword,
-			setup:    func(f *accountFixture) { f.createErr = errors.New("db down") },
-			wantCode: connect.CodeInternal, wantCalls: []string{"verify", "pwned-check", "delete-sessions", "update-password", "create-session"}, wantPassword: newPassword,
-		},
-		{
-			name: "success deletes sessions, then updates the password, then issues a session", access: true, assertion: validAssertion, token: "session-token",
-			current: currentPassword, next: newPassword,
-			wantCalls:    []string{"verify", "pwned-check", "delete-sessions", "update-password", "create-session"},
+			wantCalls:    []string{"verify", "pwned-check", "change-password"},
 			wantPassword: newPassword,
 		},
 		{
 			name: "without Access configured the check is skipped", token: "session-token",
 			current: currentPassword, next: newPassword,
-			wantCalls:    []string{"verify", "pwned-check", "delete-sessions", "update-password", "create-session"},
+			wantCalls:    []string{"verify", "pwned-check", "change-password"},
 			wantPassword: newPassword,
 		},
 	}
