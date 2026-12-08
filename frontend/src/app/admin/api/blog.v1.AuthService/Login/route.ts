@@ -1,5 +1,5 @@
-import { loginApiOrigin, relayLogin } from "@/lib/login-relay";
+import { loginApiOrigin, relayAuthProcedure } from "@/lib/login-relay";
 
 export async function POST(request: Request): Promise<Response> {
-  return relayLogin(request, loginApiOrigin(process.env));
+  return relayAuthProcedure("Login", request, loginApiOrigin(process.env));
 }

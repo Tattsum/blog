@@ -1,11 +1,21 @@
-const loginProcedurePath = "/blog.v1.AuthService/Login";
+const procedurePaths = {
+  Login: "/blog.v1.AuthService/Login",
+  ChangePassword: "/blog.v1.AuthService/ChangePassword",
+} as const;
 
-const relayedRequestHeaders = [
+export type RelayedProcedure = keyof typeof procedurePaths;
+
+const baseRequestHeaders = [
   "content-type",
   "connect-protocol-version",
   "connect-timeout-ms",
   "cf-access-jwt-assertion",
 ] as const;
+
+const relayedRequestHeaders: Record<RelayedProcedure, readonly string[]> = {
+  Login: baseRequestHeaders,
+  ChangePassword: [...baseRequestHeaders, "authorization"],
+};
 
 const relayedResponseHeaders = ["content-type"] as const;
 
@@ -25,7 +35,8 @@ export function loginApiOrigin(env: { API_ORIGIN?: string; NODE_ENV?: string }):
   return env.NODE_ENV === "development" ? localApiOrigin : undefined;
 }
 
-export async function relayLogin(
+export async function relayAuthProcedure(
+  procedure: RelayedProcedure,
   request: Request,
   apiOrigin: string | undefined,
   fetchUpstream: typeof fetch = fetch
@@ -35,15 +46,15 @@ export async function relayLogin(
   }
   let upstream: Response;
   try {
-    upstream = await fetchUpstream(new URL(loginProcedurePath, apiOrigin), {
+    upstream = await fetchUpstream(new URL(procedurePaths[procedure], apiOrigin), {
       method: "POST",
-      headers: pickHeaders(request.headers, relayedRequestHeaders),
+      headers: pickHeaders(request.headers, relayedRequestHeaders[procedure]),
       body: await request.arrayBuffer(),
       redirect: "manual",
     });
   } catch {
     return Response.json(
-      { code: "unavailable", message: "login API is unreachable" },
+      { code: "unavailable", message: "auth API is unreachable" },
       { status: 502 }
     );
   }

@@ -14,17 +14,17 @@
 
 Access で守るのは `tattsum.com/admin` 以下です。未認証のブラウザは Access のログイン画面へリダイレクトされます。
 
-ただし `/admin` は画面を配るだけで、管理操作の実体は Cloud Run の API です。API は `run.app` の URL でも `tattsum.com/api` でも直接呼べるので、エッジの Access だけでは管理操作を止められません。そこで、管理者のセッションを発行する唯一の入口である `AuthService.Login` を、API 側で Access の JWT を検証してから処理するようにしています。
+ただし `/admin` は画面を配るだけで、管理操作の実体は Cloud Run の API です。API は `run.app` の URL でも `tattsum.com/api` でも直接呼べるので、エッジの Access だけでは管理操作を止められません。そこで、管理者のセッションを発行する入口である `AuthService.Login` と、セッションを入れ替える `AuthService.ChangePassword` を、API 側で Access の JWT を検証してから処理するようにしています。
 
-### Login の経路
+### Login とパスワード変更の経路
 
-管理画面は Login だけを同一オリジンの `/admin/api/blog.v1.AuthService/Login` に送ります。このパスは `/admin` 以下なので、Access は検証済みの JWT を `Cf-Access-Jwt-Assertion` ヘッダーに付けてフロントの Worker に渡します。Worker の route handler（`frontend/src/app/admin/api/blog.v1.AuthService/Login/route.ts`）は、このヘッダーと Connect のヘッダーだけを残して、`API_ORIGIN`（Cloud Run の URL）の Login へ中継します。Cookie・`Authorization`・`X-Admin-Key` は中継しません。
+管理画面は Login とパスワード変更（ChangePassword）だけを、同一オリジンの `/admin/api/blog.v1.AuthService/Login` と `/admin/api/blog.v1.AuthService/ChangePassword` に送ります。このパスは `/admin` 以下なので、Access は検証済みの JWT を `Cf-Access-Jwt-Assertion` ヘッダーに付けてフロントの Worker に渡します。Worker の route handler は、このヘッダーと Connect のヘッダーだけを残して、`API_ORIGIN`（Cloud Run の URL）の同じ RPC へ中継します。Cookie と `X-Admin-Key` は中継しません。`Authorization` は、セッションから本人を特定する ChangePassword の経路だけが渡し、Login は渡しません。
 
-ほかの管理 RPC と `/upload` は、今までどおり `tattsum.com/api` にセッショントークン付きで送ります。大きな動画のアップロードを Worker で中継しないためです。
+ほかの管理 RPC と `/upload` は中継を通さず、今までどおり `tattsum.com/api` にセッショントークン付きで送ります。大きな動画のアップロードを Worker で中継しないためです。
 
 ### API が確かめること
 
-API に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定すると、Login は次をすべて満たす JWT が無いかぎり、メールとパスワードを照合する前に `permission_denied` を返します。
+API に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定すると、Login と ChangePassword は次をすべて満たす JWT が無いかぎり、メールやパスワードを照合する前に `permission_denied` を返します。
 
 - 署名が RS256 で、チームドメインの `/cdn-cgi/access/certs` が配る鍵で検証できる。
 - `iss` がチームドメインと一致する。
@@ -38,7 +38,7 @@ API に `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定すると、Login は次�
 
 ### 受け入れているリスク
 
-Access を確かめるのは Login のときだけです。ログイン後のセッショントークンは、Cloudflare を通らない経路（`run.app` 直や `tattsum.com/api` 直）からも有効期限（24 時間）まで使えます。Access の許可リストから人を外しても、その人がすでに持っているセッションは最長 24 時間残ります。すぐに止めたいときは、DB 管理者が `admin_sessions` から該当する行を削除します。
+Access を確かめるのは Login とパスワード変更のときだけです。ログイン後のセッショントークンは、Cloudflare を通らない経路（`run.app` 直や `tattsum.com/api` 直）からも有効期限（24 時間）まで使えます。Access の許可リストから人を外しても、その人がすでに持っているセッションは最長 24 時間残ります。すぐに止めたいときは、DB 管理者が `admin_sessions` から該当する行を削除します。
 
 ### その他の閉じた経路
 

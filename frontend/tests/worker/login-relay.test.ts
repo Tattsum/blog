@@ -8,12 +8,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it.each([
-  { environment: "トップレベル", env: "" },
-  { environment: "production", env: "production" },
-])("Wrangler の $environment 環境で Login を .env.production の Cloud Run に中継する", async ({ env }) => {
+const procedures = ["Login", "ChangePassword"] as const;
+
+it.each(procedures.flatMap((procedure) => [
+  { procedure, environment: "トップレベル", env: "" },
+  { procedure, environment: "production", env: "production" },
+]))("Wrangler の $environment 環境で $procedure を .env.production の Cloud Run に中継する", async ({ procedure, env }) => {
   const { API_ORIGIN } = parseEnv(await readFile(".env.production", "utf8"));
-  const loginUrl = new URL("/blog.v1.AuthService/Login", API_ORIGIN);
+  const loginUrl = new URL(`/blog.v1.AuthService/${procedure}`, API_ORIGIN);
   expect(loginUrl.protocol).toBe("https:");
   expect(loginUrl.hostname).toMatch(/\.run\.app$/);
 
@@ -31,7 +33,7 @@ it.each([
       return new Response(null, { status: 204 });
     });
 
-    const response = await worker.fetch("/admin/api/blog.v1.AuthService/Login", {
+    const response = await worker.fetch(`/admin/api/blog.v1.AuthService/${procedure}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",

@@ -740,9 +740,9 @@ Cloudflare Pages は Terraform での管理が難しいため、ここではダ�
 - **本番用**: `frontend/.env.production` と `env.production.vars.NEXT_PUBLIC_API_URL` には `https://tattsum.com/api` を指定します。Cloudflare が同一オリジンの `/api` を Cloud Run に転送します。
 - **Cloudflare ダッシュボードの「変数とシークレット」には `NEXT_PUBLIC_API_URL` を設定しない**。設定するとダッシュボードの値が優先され、リポジトリを更新しても反映されない。URL 変更時は `.env.production` と `wrangler.jsonc` の両方を更新し、push して再デプロイする。
 - **ドメイン・ルート**: `workers_dev: false` と `preview_urls: false` で、`blog.<アカウント>.workers.dev` とバージョンごとのプレビュー URL を無効にしている。管理画面を守る Cloudflare Access は `tattsum.com` に掛けているので、別のホスト名で同じ Worker を公開しないためである（[Cloudflare Access による管理画面の保護](cloudflare-access.md)）。`routes` にカスタムドメイン（例: `tattsum.com`）を `custom_domain: true` で記載すると、デプロイ時に Cloudflare が DNS と証明書を整備する。
-- 管理画面のログイン中継先には、`frontend/.env.production` の `API_ORIGIN` に指定した Cloud Run の URL を使います。Worker 側に同じ変数があるとそちらが優先されるため、`wrangler.jsonc` の `vars` には追加しません。Cloud Run の URL が変わったら、`terraform output cloud_run_url` の値で `API_ORIGIN` を更新し、push して再デプロイします。
+- 管理画面のログインとパスワード変更の中継先には、`frontend/.env.production` の `API_ORIGIN` に指定した Cloud Run の URL を使います。Worker 側に同じ変数があるとそちらが優先されるため、`wrangler.jsonc` の `vars` には追加しません。Cloud Run の URL が変わったら、`terraform output cloud_run_url` の値で `API_ORIGIN` を更新し、push して再デプロイします。
 - ローカルで `npm run preview` や `npm run deploy` を実行するときは、このファイルが参照されます（`npx wrangler deploy` 単体では `.open-next` が無いため失敗します）。
-- `npm run preview` は本番ビルドで動くので、`.env.production` の値を使います。記事の取得、管理 API、管理画面のログインの中継は、すべて本番の API（`https://tattsum.com/api` と Cloud Run）に向かいます。preview の管理画面でのログインや記事の編集は、本番のデータを変えます。手元の API で試すときは `npm run dev` を使います。
+- `npm run preview` は本番ビルドで動くので、`.env.production` の値を使います。記事の取得、管理 API、管理画面のログインの中継は、すべて本番の API（`https://tattsum.com/api` と Cloud Run）に向かいます。preview の管理画面でのログインや記事の編集は、本番のデータを変えます。特にパスワード変更をすると本番の管理者パスワードが変わり、全セッションが切れます。手元の API で試すときは `npm run dev` を使います。
 
 #### Cloudflare ダッシュボードの「変数とシークレット」について
 
