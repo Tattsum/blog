@@ -28,7 +28,15 @@ func TestCheckerIsPwned(t *testing.T) {
 		{name: "found in the range response", status: 200, body: "0018A45C4D1DEF81644B54AB7F969B88D65:3\r\n" + rangeSuffix + ":9545824\r\n", want: true},
 		{name: "not in the range response", status: 200, body: "0018A45C4D1DEF81644B54AB7F969B88D65:3\r\n"},
 		{name: "padding line with count 0 is ignored", status: 200, body: rangeSuffix + ":0\r\n"},
+		{name: "zero-padded zero count is ignored", status: 200, body: rangeSuffix + ":00"},
 		{name: "lowercase suffix still matches", status: 200, body: strings.ToLower(rangeSuffix) + ":2\r\n", want: true},
+		{name: "empty response is unavailable", status: 200, wantErrType: true},
+		{name: "HTML response is unavailable", status: 200, body: "<html>upstream error</html>", wantErrType: true},
+		{name: "short suffix is unavailable", status: 200, body: rangeSuffix[1:] + ":1", wantErrType: true},
+		{name: "nonhex suffix is unavailable", status: 200, body: "Z" + rangeSuffix[1:] + ":1", wantErrType: true},
+		{name: "missing count is unavailable", status: 200, body: rangeSuffix + ":", wantErrType: true},
+		{name: "negative count is unavailable", status: 200, body: rangeSuffix + ":-2", wantErrType: true},
+		{name: "malformed row after a match is unavailable", status: 200, body: rangeSuffix + ":1\n" + rangeSuffix + ":bad", wantErrType: true},
 		{name: "non-200 is unavailable", status: 503, body: "busy", wantErrType: true},
 		{name: "timeout is unavailable", status: 200, body: "", delay: 300 * time.Millisecond, wantErrType: true},
 		{name: "oversized response is unavailable", status: 200, body: strings.Repeat("A", 5<<20), wantErrType: true},
@@ -50,6 +58,11 @@ func TestCheckerIsPwned(t *testing.T) {
 				if !ok || !u.Unavailable() {
 					t.Fatalf("IsPwned() error = %v, want an Unavailable error", err)
 				}
+				for _, private := range []string{rangePrefix, rangeSuffix, "<html>", ":bad"} {
+					if strings.Contains(err.Error(), private) {
+						t.Fatalf("error contains range data: %q", err)
+					}
+				}
 				return
 			}
 			if err != nil || got != tt.want {
@@ -64,6 +77,7 @@ func TestCheckerSendsOnlyThePrefixWithPadding(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
 		gotPadding, gotAgent = r.Header.Get("Add-Padding"), r.Header.Get("User-Agent")
+		_, _ = w.Write([]byte(rangeSuffix + ":0\r\n"))
 	}))
 	t.Cleanup(srv.Close)
 

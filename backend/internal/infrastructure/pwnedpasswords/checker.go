@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -71,7 +72,7 @@ func (c *Checker) IsPwned(ctx context.Context, password string) (bool, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return false, unavailableError{err: fmt.Errorf("range endpoint returned %s", resp.Status)}
+		return false, unavailableError{err: fmt.Errorf("range endpoint returned HTTP %d", resp.StatusCode)}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
@@ -82,12 +83,13 @@ func (c *Checker) IsPwned(ctx context.Context, password string) (bool, error) {
 		return false, unavailableError{err: errors.New("range response is too large")}
 	}
 	found := false
-	for line := range strings.Lines(string(body)) {
-		lineSuffix, count, ok := strings.Cut(strings.TrimSpace(line), ":")
-		if !ok || !strings.EqualFold(lineSuffix, suffix) {
-			continue
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(body), "\n"), "\n") {
+		lineSuffix, rawCount, _ := strings.Cut(strings.TrimSuffix(line, "\r"), ":")
+		count, err := strconv.ParseUint(rawCount, 10, 64)
+		if err != nil || len(lineSuffix) != len(suffix) || strings.Trim(lineSuffix, "0123456789abcdefABCDEF") != "" {
+			return false, unavailableError{err: errors.New("invalid range response")}
 		}
-		if strings.TrimSpace(count) != "0" {
+		if count > 0 && strings.EqualFold(lineSuffix, suffix) {
 			found = true
 		}
 	}
