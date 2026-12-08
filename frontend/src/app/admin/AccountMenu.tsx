@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useAdmin } from "./AdminProvider";
 import { AI_PROVIDER_STORAGE_KEY } from "@/lib/admin-api";
 import { useSessionStorage } from "@/lib/session-storage";
+import { logoutCurrentSession } from "@/lib/admin-session";
 
 function firstCharacter(text: string | undefined): string {
   return [...(text ?? "").trim()][0] ?? "";
@@ -52,9 +53,8 @@ export function AccountMenu() {
     setLoggingOut(true);
     setLogoutError("");
     try {
-      if (admin.authClient) await admin.authClient.logout({});
+      if (!(await logoutCurrentSession())) return;
       setProvider("");
-      admin.clearSession();
       admin.clearAdminKey();
       router.refresh();
     } catch {

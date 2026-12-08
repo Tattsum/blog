@@ -13,9 +13,9 @@ import {
   createAdminClientsWithSession,
 } from "@/lib/admin-api";
 import { toAdminErrorMessage } from "@/lib/admin-error";
-import { useSessionStorage } from "@/lib/session-storage";
+import { readSessionStorage, useSessionStorage } from "@/lib/session-storage";
+import { SESSION_STORAGE_KEY } from "@/lib/admin-session";
 
-const SESSION_STORAGE_KEY = "blog-session-token";
 const ADMIN_KEY_STORAGE_KEY = "blog-admin-key";
 
 type SessionClients = ReturnType<typeof createAdminClientsWithSession>;
@@ -23,15 +23,16 @@ type KeyClients = ReturnType<typeof createAdminClients>;
 
 export type AdminMe = { id: string; email: string; displayName: string };
 
+type ProfileResult = { sessionToken: string; me: AdminMe | null; error: string };
+
 type AdminContextValue = {
   sessionToken: string;
   setSessionToken: (token: string) => void;
-  clearSession: () => void;
   adminKey: string;
   setAdminKey: (key: string) => void;
   clearAdminKey: () => void;
   me: AdminMe | null;
-  setMe: (me: AdminMe) => void;
+  setMe: (me: AdminMe) => boolean;
   meError: string;
   reloadMe: () => void;
   isReady: boolean;
@@ -47,19 +48,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const [sessionToken, setSessionToken] = useSessionStorage(SESSION_STORAGE_KEY);
   const [adminKey, setAdminKey] = useSessionStorage(ADMIN_KEY_STORAGE_KEY);
 
-  const [fetchedMe, setMe] = useState<AdminMe | null>(null);
-
-  const [fetchedMeError, setMeError] = useState("");
+  const [profile, setProfile] = useState<ProfileResult | null>(null);
   const [meReloadCount, setMeReloadCount] = useState(0);
 
-  const clearSession = useCallback(() => {
-    setSessionToken("");
-    setMe(null);
-    setMeError("");
-  }, [setSessionToken]);
+  const setMe = useCallback((me: AdminMe) => {
+    if (readSessionStorage(SESSION_STORAGE_KEY) !== sessionToken) return false;
+    setProfile({ sessionToken, me, error: "" });
+    return true;
+  }, [sessionToken]);
 
   const reloadMe = useCallback(() => {
-    setMeError("");
+    setProfile(null);
     setMeReloadCount((n) => n + 1);
   }, []);
 
@@ -76,8 +75,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const clients = sessionClients ?? keyClients;
 
   const authClient = sessionClients?.authClient ?? null;
-  const me = authClient ? fetchedMe : null;
-  const meError = authClient ? fetchedMeError : "";
+  const me = profile?.sessionToken === sessionToken ? profile.me : null;
+  const meError = profile?.sessionToken === sessionToken ? profile.error : "";
 
   useEffect(() => {
     if (!authClient) return;
@@ -85,21 +84,24 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     authClient
       .getMe({}, { signal: controller.signal })
       .then((res) => {
+        if (controller.signal.aborted) return;
         setMe({ id: res.id, email: res.email, displayName: res.displayName });
-        setMeError("");
       })
       .catch((err) => {
-        if (controller.signal.aborted) return;
-        setMeError(toAdminErrorMessage(err, "アカウント情報を読み込めませんでした。"));
+        if (controller.signal.aborted || readSessionStorage(SESSION_STORAGE_KEY) !== sessionToken) return;
+        setProfile({
+          sessionToken,
+          me: null,
+          error: toAdminErrorMessage(err, "アカウント情報を読み込めませんでした。"),
+        });
       });
     return () => controller.abort();
-  }, [authClient, meReloadCount]);
+  }, [authClient, meReloadCount, sessionToken, setMe]);
 
   const value = useMemo<AdminContextValue>(
     () => ({
       sessionToken,
       setSessionToken,
-      clearSession,
       adminKey,
       setAdminKey,
       clearAdminKey,
@@ -116,13 +118,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     [
       sessionToken,
       setSessionToken,
-      clearSession,
       adminKey,
       setAdminKey,
       clearAdminKey,
       authClient,
       clients,
       me,
+      setMe,
       meError,
       reloadMe,
     ]

@@ -30,7 +30,7 @@ export function ProfileSection() {
     setError("");
     try {
       const res = await authClient.updateProfile({ displayName });
-      admin.setMe({ id: res.id, email: res.email, displayName: res.displayName });
+      if (!admin.setMe({ id: res.id, email: res.email, displayName: res.displayName })) return;
       setDraft(null);
       setSaved(true);
     } catch (err) {

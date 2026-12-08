@@ -5,6 +5,7 @@ import { useAdmin } from "../AdminProvider";
 import { getPasswordChangeClient } from "@/lib/admin-api";
 import { toAdminErrorMessage } from "@/lib/admin-error";
 import { validatePasswordChange } from "@/lib/password-rules";
+import { replaceSessionAfterPasswordChange } from "@/lib/admin-session";
 
 export function PasswordSection() {
   const admin = useAdmin();
@@ -33,7 +34,7 @@ export function PasswordSection() {
         currentPassword,
         newPassword,
       });
-      admin.setSessionToken(res.sessionToken);
+      if (!(await replaceSessionAfterPasswordChange(admin.sessionToken, res.sessionToken))) return;
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
