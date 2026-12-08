@@ -72,6 +72,7 @@ export function PasswordSection() {
             type="password"
             autoComplete="current-password"
             value={currentPassword}
+            readOnly={submitting}
             onChange={(e) => setCurrentPassword(e.target.value)}
           />
         </div>
@@ -84,6 +85,7 @@ export function PasswordSection() {
             autoComplete="new-password"
             aria-describedby="password-new-hint"
             value={newPassword}
+            readOnly={submitting}
             onChange={(e) => setNewPassword(e.target.value)}
           />
           <p id="password-new-hint" className="admin-muted">
@@ -98,6 +100,7 @@ export function PasswordSection() {
             type="password"
             autoComplete="new-password"
             value={confirmPassword}
+            readOnly={submitting}
             onChange={(e) => setConfirmPassword(e.target.value)}
           />
         </div>

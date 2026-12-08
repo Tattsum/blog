@@ -51,6 +51,7 @@ export function ProfileSection() {
             className="admin-input"
             type="text"
             value={displayName}
+            readOnly={saving}
             onChange={(e) => {
               setDraft(e.target.value);
               setSaved(false);
