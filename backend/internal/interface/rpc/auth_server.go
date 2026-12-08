@@ -55,19 +55,43 @@ func NewAuthServer(userRepo repository.UserRepository, sessionStore SessionStore
 	}
 }
 
+func (s *AuthServer) requireAccess(ctx context.Context, header http.Header, rejectedLog string) error {
+	if s.loginAccess == nil {
+		return nil
+	}
+	err := s.loginAccess.Verify(ctx, header)
+	if err == nil {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if unavailable, ok := errors.AsType[unavailableError](err); ok && unavailable.Unavailable() {
+		slog.ErrorContext(ctx, "cloudflare access keys unavailable", "err", err)
+		return connect.NewError(connect.CodeUnavailable, errAccessUnavailable)
+	}
+	slog.WarnContext(ctx, rejectedLog, "err", err)
+	return connect.NewError(connect.CodePermissionDenied, errAccessRequired)
+}
+
+func (s *AuthServer) sessionUserID(ctx context.Context, header http.Header) (string, error) {
+	token := bearerToken(header)
+	if token == "" {
+		return "", connect.NewError(connect.CodeUnauthenticated, errMissingSession)
+	}
+	userID, err := s.sessionStore.Get(ctx, token)
+	if err != nil {
+		return "", MapHandlerError(err)
+	}
+	if userID == "" {
+		return "", connect.NewError(connect.CodeUnauthenticated, errInvalidOrExpiredSession)
+	}
+	return userID, nil
+}
+
 func (s *AuthServer) Login(ctx context.Context, req *connect.Request[blogv1.LoginRequest]) (*connect.Response[blogv1.LoginResponse], error) {
-	if s.loginAccess != nil {
-		if err := s.loginAccess.Verify(ctx, req.Header()); err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
-			}
-			if unavailable, ok := errors.AsType[unavailableError](err); ok && unavailable.Unavailable() {
-				slog.ErrorContext(ctx, "cloudflare access keys unavailable", "err", err)
-				return nil, connect.NewError(connect.CodeUnavailable, errAccessUnavailable)
-			}
-			slog.WarnContext(ctx, "login rejected without Cloudflare Access", "err", err)
-			return nil, connect.NewError(connect.CodePermissionDenied, errAccessRequired)
-		}
+	if err := s.requireAccess(ctx, req.Header(), "login rejected without Cloudflare Access"); err != nil {
+		return nil, err
 	}
 	email := strings.TrimSpace(req.Msg.GetEmail())
 	password := req.Msg.GetPassword()
@@ -103,16 +127,9 @@ func (s *AuthServer) Logout(ctx context.Context, req *connect.Request[blogv1.Log
 }
 
 func (s *AuthServer) GetMe(ctx context.Context, req *connect.Request[blogv1.GetMeRequest]) (*connect.Response[blogv1.GetMeResponse], error) {
-	token := bearerToken(req.Header())
-	if token == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errMissingSession)
-	}
-	userID, err := s.sessionStore.Get(ctx, token)
+	userID, err := s.sessionUserID(ctx, req.Header())
 	if err != nil {
-		return nil, MapHandlerError(err)
-	}
-	if userID == "" {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errInvalidOrExpiredSession)
+		return nil, err
 	}
 	u, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
