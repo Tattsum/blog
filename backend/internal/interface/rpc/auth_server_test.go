@@ -56,6 +56,8 @@ func (s *recordingSessionStore) Get(context.Context, string) (string, error) { r
 
 func (s *recordingSessionStore) Delete(context.Context, string) error { return nil }
 
+func (s *recordingSessionStore) DeleteAllForUser(context.Context, string) error { return nil }
+
 func TestAuthServerLoginRequiresCloudflareAccess(t *testing.T) {
 	const accessHeader = "Cf-Access-Jwt-Assertion"
 	acceptValidAssertion := accessVerifierFunc(func(h http.Header) error {
@@ -87,7 +89,7 @@ func TestAuthServerLoginRequiresCloudflareAccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			users := &recordingUserRepository{}
 			sessions := &recordingSessionStore{}
-			srv := rpcpkg.NewAuthServer(users, sessions, time.Hour, tt.access)
+			srv := rpcpkg.NewAuthServer(users, sessions, time.Hour, tt.access, nil)
 			req := connect.NewRequest(&blogv1.LoginRequest{Email: "admin@example.com", Password: "password"})
 			if tt.assertion != "" {
 				req.Header().Set(accessHeader, tt.assertion)
@@ -140,7 +142,7 @@ func TestLoginDuringAccessVerificationReturnsRequestCancellation(t *testing.T) {
 					cancel()
 					return ctx.Err()
 				})
-				auth := rpcpkg.NewAuthServer(&recordingUserRepository{}, &recordingSessionStore{}, time.Hour, access)
+				auth := rpcpkg.NewAuthServer(&recordingUserRepository{}, &recordingSessionStore{}, time.Hour, access, nil)
 				return auth.Login(ctx, req)
 			})
 			server := httptest.NewServer(handler)
@@ -154,3 +156,9 @@ func TestLoginDuringAccessVerificationReturnsRequestCancellation(t *testing.T) {
 		})
 	}
 }
+
+func (r *recordingUserRepository) UpdateDisplayName(context.Context, string, string) (*user.User, error) {
+	return nil, nil
+}
+
+func (r *recordingUserRepository) UpdatePassword(context.Context, string, string) error { return nil }

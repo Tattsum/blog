@@ -66,10 +66,10 @@
 - **サービスごとの実装状況**
   - PostService: ListPosts / GetPost（公開のみ／draft 一覧は要認証）、CreatePost / UpdatePost / DeletePost / SearchPosts / PublishPost 実装済み（作成・更新・削除・公開は X-Admin-Key 必須）。
   - TagService: ListTags / CreateTag / DeleteTag 実装済み（Create/Delete は X-Admin-Key 必須）。
-  - AuthService は Login / Logout / GetMe を提供する。パスワードは bcrypt で検証し、セッションは MySQL で共有する。AIService の設定はフェーズ 3 を参照。
+  - AuthService は Login / Logout / GetMe / UpdateProfile / ChangePassword を提供する。パスワードは bcrypt で検証し、セッションは MySQL で共有する。UpdateProfile は表示名を更新し、ChangePassword は新しいパスワードを漏えいリストと照合して全セッションを入れ替える（Cloud Run から `api.pwnedpasswords.com` へ通信する）。AIService の設定はフェーズ 3 を参照。
 - **今後の作業**
   - 管理画面を AuthService（ログイン・セッション）ベースに切り替え（バックエンドは実装済み。フロントは X-Admin-Key と併存可）。
-  - **エラーハンドリングの共通化（実施）**: `rpc.MapHandlerError` で repo 由来の err を `CodeInternal`＋汎用メッセージに正規化。AuthServer（Login/GetMe）、PostServer、TagServer の repo 呼び出し失敗時はすべて MapHandlerError 経由に統一済み。
+  - **エラーハンドリングの共通化（実施）**: `rpc.MapHandlerError` で repo 由来の err を `CodeInternal`＋汎用メッセージに正規化。AuthServer（Login/Logout/GetMe/UpdateProfile/ChangePassword）、PostServer、TagServer の repo 呼び出し失敗時はすべて MapHandlerError 経由に統一済み。
   - サービス層のユニットテスト・ハンドラの E2E テスト。
 
 ---

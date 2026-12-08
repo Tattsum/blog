@@ -55,6 +55,10 @@ func (f fakeSessionStore) Get(context.Context, string) (string, error) {
 	return "", f.err
 }
 
+func (f fakeSessionStore) DeleteAllForUser(context.Context, string) error {
+	return errors.New("not used")
+}
+
 func (f fakeSessionStore) Delete(context.Context, string) error {
 	return errors.New("not used")
 }

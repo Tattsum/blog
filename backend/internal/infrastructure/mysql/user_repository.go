@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/Tattsum/blog/backend/internal/domain/repository"
 	"github.com/Tattsum/blog/backend/internal/domain/user"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -70,4 +71,37 @@ func (r *UserRepository) VerifyCredentials(ctx context.Context, email user.Email
 	}
 	u.Email = user.Email(emailStr)
 	return &u, nil
+}
+
+func (r *UserRepository) UpdateDisplayName(ctx context.Context, id, displayName string) (*user.User, error) {
+	if _, err := r.db.ExecContext(ctx, `UPDATE users SET display_name = ? WHERE id = ?`, displayName, id); err != nil {
+		return nil, err
+	}
+	u, err := r.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		return nil, repository.ErrUserNotFound
+	}
+	return u, nil
+}
+
+func (r *UserRepository) UpdatePassword(ctx context.Context, id, plainPassword string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(plainPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return repository.ErrUserNotFound
+	}
+	return nil
 }

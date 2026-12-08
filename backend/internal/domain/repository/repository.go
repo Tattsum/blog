@@ -47,7 +47,11 @@ type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*user.User, error)
 	GetByEmail(ctx context.Context, email user.Email) (*user.User, error)
 	VerifyCredentials(ctx context.Context, email user.Email, plainPassword string) (*user.User, error)
+	UpdateDisplayName(ctx context.Context, id, displayName string) (*user.User, error)
+	UpdatePassword(ctx context.Context, id, plainPassword string) error
 }
+
+var ErrUserNotFound = errors.New("user not found")
 
 type Clock interface {
 	Now() time.Time

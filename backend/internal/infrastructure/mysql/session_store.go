@@ -49,3 +49,10 @@ func (s *SessionStore) Delete(ctx context.Context, token string) error {
 	}
 	return nil
 }
+
+func (s *SessionStore) DeleteAllForUser(ctx context.Context, userID string) error {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM admin_sessions WHERE user_id = ?", userID); err != nil {
+		return fmt.Errorf("delete admin sessions of user: %w", err)
+	}
+	return nil
+}

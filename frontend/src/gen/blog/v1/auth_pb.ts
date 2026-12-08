@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file blog/v1/auth.proto.
  */
 export const file_blog_v1_auth: GenFile = /*@__PURE__*/
-  fileDesc("ChJibG9nL3YxL2F1dGgucHJvdG8SB2Jsb2cudjEiLwoMTG9naW5SZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIjoKDUxvZ2luUmVzcG9uc2USFQoNc2Vzc2lvbl90b2tlbhgBIAEoCRISCgpleHBpcmVzX2F0GAIgASgJIg8KDUxvZ291dFJlcXVlc3QiEAoOTG9nb3V0UmVzcG9uc2UiDgoMR2V0TWVSZXF1ZXN0IkAKDUdldE1lUmVzcG9uc2USCgoCaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJMr4BCgtBdXRoU2VydmljZRI4CgVMb2dpbhIVLmJsb2cudjEuTG9naW5SZXF1ZXN0GhYuYmxvZy52MS5Mb2dpblJlc3BvbnNlIgASOwoGTG9nb3V0EhYuYmxvZy52MS5Mb2dvdXRSZXF1ZXN0GhcuYmxvZy52MS5Mb2dvdXRSZXNwb25zZSIAEjgKBUdldE1lEhUuYmxvZy52MS5HZXRNZVJlcXVlc3QaFi5ibG9nLnYxLkdldE1lUmVzcG9uc2UiAEIsWipnaXRodWIuY29tL1RhdHRzdW0vYmxvZy9nZW4vYmxvZy92MTtibG9ndjFiBnByb3RvMw");
+  fileDesc("ChJibG9nL3YxL2F1dGgucHJvdG8SB2Jsb2cudjEiLwoMTG9naW5SZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIjoKDUxvZ2luUmVzcG9uc2USFQoNc2Vzc2lvbl90b2tlbhgBIAEoCRISCgpleHBpcmVzX2F0GAIgASgJIg8KDUxvZ291dFJlcXVlc3QiEAoOTG9nb3V0UmVzcG9uc2UiDgoMR2V0TWVSZXF1ZXN0IkAKDUdldE1lUmVzcG9uc2USCgoCaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJIiwKFFVwZGF0ZVByb2ZpbGVSZXF1ZXN0EhQKDGRpc3BsYXlfbmFtZRgBIAEoCSJIChVVcGRhdGVQcm9maWxlUmVzcG9uc2USCgoCaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJIkcKFUNoYW5nZVBhc3N3b3JkUmVxdWVzdBIYChBjdXJyZW50X3Bhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSJDChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlEhUKDXNlc3Npb25fdG9rZW4YASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCTLlAgoLQXV0aFNlcnZpY2USOAoFTG9naW4SFS5ibG9nLnYxLkxvZ2luUmVxdWVzdBoWLmJsb2cudjEuTG9naW5SZXNwb25zZSIAEjsKBkxvZ291dBIWLmJsb2cudjEuTG9nb3V0UmVxdWVzdBoXLmJsb2cudjEuTG9nb3V0UmVzcG9uc2UiABI4CgVHZXRNZRIVLmJsb2cudjEuR2V0TWVSZXF1ZXN0GhYuYmxvZy52MS5HZXRNZVJlc3BvbnNlIgASUAoNVXBkYXRlUHJvZmlsZRIdLmJsb2cudjEuVXBkYXRlUHJvZmlsZVJlcXVlc3QaHi5ibG9nLnYxLlVwZGF0ZVByb2ZpbGVSZXNwb25zZSIAElMKDkNoYW5nZVBhc3N3b3JkEh4uYmxvZy52MS5DaGFuZ2VQYXNzd29yZFJlcXVlc3QaHy5ibG9nLnYxLkNoYW5nZVBhc3N3b3JkUmVzcG9uc2UiAEIsWipnaXRodWIuY29tL1RhdHRzdW0vYmxvZy9nZW4vYmxvZy92MTtibG9ndjFiBnByb3RvMw");
 
 /**
  * @generated from message blog.v1.LoginRequest
@@ -123,6 +123,94 @@ export const GetMeResponseSchema: GenMessage<GetMeResponse> = /*@__PURE__*/
   messageDesc(file_blog_v1_auth, 5);
 
 /**
+ * @generated from message blog.v1.UpdateProfileRequest
+ */
+export type UpdateProfileRequest = Message<"blog.v1.UpdateProfileRequest"> & {
+  /**
+   * @generated from field: string display_name = 1;
+   */
+  displayName: string;
+};
+
+/**
+ * Describes the message blog.v1.UpdateProfileRequest.
+ * Use `create(UpdateProfileRequestSchema)` to create a new message.
+ */
+export const UpdateProfileRequestSchema: GenMessage<UpdateProfileRequest> = /*@__PURE__*/
+  messageDesc(file_blog_v1_auth, 6);
+
+/**
+ * @generated from message blog.v1.UpdateProfileResponse
+ */
+export type UpdateProfileResponse = Message<"blog.v1.UpdateProfileResponse"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string email = 2;
+   */
+  email: string;
+
+  /**
+   * @generated from field: string display_name = 3;
+   */
+  displayName: string;
+};
+
+/**
+ * Describes the message blog.v1.UpdateProfileResponse.
+ * Use `create(UpdateProfileResponseSchema)` to create a new message.
+ */
+export const UpdateProfileResponseSchema: GenMessage<UpdateProfileResponse> = /*@__PURE__*/
+  messageDesc(file_blog_v1_auth, 7);
+
+/**
+ * @generated from message blog.v1.ChangePasswordRequest
+ */
+export type ChangePasswordRequest = Message<"blog.v1.ChangePasswordRequest"> & {
+  /**
+   * @generated from field: string current_password = 1;
+   */
+  currentPassword: string;
+
+  /**
+   * @generated from field: string new_password = 2;
+   */
+  newPassword: string;
+};
+
+/**
+ * Describes the message blog.v1.ChangePasswordRequest.
+ * Use `create(ChangePasswordRequestSchema)` to create a new message.
+ */
+export const ChangePasswordRequestSchema: GenMessage<ChangePasswordRequest> = /*@__PURE__*/
+  messageDesc(file_blog_v1_auth, 8);
+
+/**
+ * @generated from message blog.v1.ChangePasswordResponse
+ */
+export type ChangePasswordResponse = Message<"blog.v1.ChangePasswordResponse"> & {
+  /**
+   * @generated from field: string session_token = 1;
+   */
+  sessionToken: string;
+
+  /**
+   * @generated from field: string expires_at = 2;
+   */
+  expiresAt: string;
+};
+
+/**
+ * Describes the message blog.v1.ChangePasswordResponse.
+ * Use `create(ChangePasswordResponseSchema)` to create a new message.
+ */
+export const ChangePasswordResponseSchema: GenMessage<ChangePasswordResponse> = /*@__PURE__*/
+  messageDesc(file_blog_v1_auth, 9);
+
+/**
  * @generated from service blog.v1.AuthService
  */
 export const AuthService: GenService<{
@@ -149,6 +237,22 @@ export const AuthService: GenService<{
     methodKind: "unary";
     input: typeof GetMeRequestSchema;
     output: typeof GetMeResponseSchema;
+  },
+  /**
+   * @generated from rpc blog.v1.AuthService.UpdateProfile
+   */
+  updateProfile: {
+    methodKind: "unary";
+    input: typeof UpdateProfileRequestSchema;
+    output: typeof UpdateProfileResponseSchema;
+  },
+  /**
+   * @generated from rpc blog.v1.AuthService.ChangePassword
+   */
+  changePassword: {
+    methodKind: "unary";
+    input: typeof ChangePasswordRequestSchema;
+    output: typeof ChangePasswordResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_blog_v1_auth, 0);
