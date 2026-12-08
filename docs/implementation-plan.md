@@ -87,7 +87,9 @@
   - `/admin`: 管理者ログイン（メール・パスワードで AuthService.Login）または API キー入力。セッショントークンは sessionStorage に保存し、Bearer で Post/Tag/AI API を呼び出し。バックエンドは X-Admin-Key または有効な Bearer セッションのいずれかで管理者を許可。
   - `/admin/posts`: 記事一覧（下書き/公開フィルタ）。
   - `/admin/posts/new`: 新規記事作成（CreatePost）。
-  - `/admin/posts/[id]/edit`: 記事編集、公開/下書き、削除。ログアウトボタンあり（AuthService.Logout + セッション削除）。
+  - `/admin/posts/[id]/edit`: 記事編集、公開/下書き、削除。
+  - `/admin/settings`: アカウント設定。基本情報（表示名の変更、AuthService.UpdateProfile）とパスワード変更（AuthService.ChangePassword）。
+  - ヘッダー右上のアカウントメニュー（`AccountMenu`）から設定ページへ移動でき、ログアウト（AuthService.Logout + セッション削除）もここから行う。
   - 共通ヘッダーに「管理」リンクを追加。
 - **AI 連携 UI（実施済み）**
   - バックエンド: `AIService`（Summarize / DraftSupport）を connect-go で実装。**Vertex AI 連携**: `GOOGLE_CLOUD_PROJECT` が設定されていれば `google.golang.org/genai`（BackendVertexAI）で Gemini を呼び出す。未設定時は従来どおりローカル要約／プレースホルダにフォールバック。
