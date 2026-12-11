@@ -6,9 +6,9 @@ ignore ./frontend/node_modules
 
 require (
 	cloud.google.com/go/storage v1.61.1
-	connectrpc.com/connect v1.19.1
+	connectrpc.com/connect/v2 v2.2.0
 	connectrpc.com/cors v0.1.0
-	github.com/anthropics/anthropic-sdk-go v1.26.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.21.0
 	github.com/aws/aws-sdk-go-v2 v1.41.5
 	github.com/aws/aws-sdk-go-v2/config v1.32.11
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.11
