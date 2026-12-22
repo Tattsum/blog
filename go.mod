@@ -5,13 +5,13 @@ go 1.27.4
 ignore ./frontend/node_modules
 
 require (
-	cloud.google.com/go/storage v1.61.1
-	connectrpc.com/connect v1.19.1
+	cloud.google.com/go/storage v1.61.5
+	connectrpc.com/connect v1.19.2
 	connectrpc.com/cors v0.1.0
 	github.com/anthropics/anthropic-sdk-go v1.26.0
-	github.com/aws/aws-sdk-go-v2 v1.41.5
-	github.com/aws/aws-sdk-go-v2/config v1.32.11
-	github.com/aws/aws-sdk-go-v2/credentials v1.19.11
+	github.com/aws/aws-sdk-go-v2 v1.41.12
+	github.com/aws/aws-sdk-go-v2/config v1.32.40
+	github.com/aws/aws-sdk-go-v2/credentials v1.19.39
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.97.3
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-jose/go-jose/v4 v4.1.9
@@ -23,7 +23,7 @@ require (
 	golang.org/x/oauth2 v0.36.0
 	google.golang.org/api v0.271.0
 	google.golang.org/genai v1.49.0
-	google.golang.org/protobuf v1.36.11
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
